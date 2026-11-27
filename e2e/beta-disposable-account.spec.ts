@@ -40,11 +40,8 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
   try {
     const first = await desktop.newPage();
     await first.goto(`${app}/login`);
-    await first.getByRole("button", { name: /create one/i }).click();
+    await first.getByRole("link", { name: /create one/i }).click();
     await credentials(first, email, "Create account");
-    await expect(first.getByText(/account created/i)).toBeVisible();
-    await first.getByRole("button", { name: /already have an account/i }).click();
-    await credentials(first, email, "Sign in");
     await expect(first.getByRole("heading", { name: dashboard })).toBeVisible();
     await expect(first.getByText("No saved ideas yet")).toBeVisible();
 
@@ -70,7 +67,7 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
     expect(pending.error).toBeNull();
     await second.goto(`${app}/login`);
     await credentials(second, secondEmail, "Sign in");
-    await expect(second.getByText(/email not confirmed/i)).toBeVisible();
+    await expect(second.getByText(/verify your email before signing in/i)).toBeVisible();
     expect((await admin.auth.admin.updateUserById(pending.data.user!.id, { email_confirm: true })).error).toBeNull();
     await credentials(second, secondEmail, "Sign in");
     await expect(second.getByRole("heading", { name: dashboard })).toBeVisible();
@@ -177,7 +174,7 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
 
     expect((await admin.auth.admin.updateUserById(pending.data.user!.id, { ban_duration: "1h" })).error).toBeNull();
     await second.goto(`${app}/dashboard`);
-    await expect(second.getByText(/verify your email to continue/i)).toBeVisible();
+    await expect(second.getByText(/workspace access is unavailable for this account/i)).toBeVisible();
 
     await first.goto(`${app}/dashboard`);
     await first.getByRole("button", { name: "Logout" }).click();
@@ -185,37 +182,9 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
     await first.goto(`${app}/dashboard`);
     await expect(first).toHaveURL(`${app}/login`);
 
-    const recovery = await admin.auth.admin.generateLink({
-      type: "recovery", email, options: { redirectTo: `${app}/update-password` },
-    });
-    expect(recovery.error).toBeNull();
-    const recoveryUrl = new URL(recovery.data.properties!.action_link);
-    expect(recoveryUrl.origin).toBe(auth);
-    // GoTrue reports its native endpoint. The disposable gateway adds the Supabase Auth prefix.
-    if (recoveryUrl.pathname === "/verify") recoveryUrl.pathname = "/auth/v1/verify";
-    await first.goto(recoveryUrl.toString());
-    await expect(first.getByRole("heading", { name: "Create a new password" })).toBeVisible();
-    const nextPassword = randomUUID();
-    await first.getByPlaceholder("New password", { exact: true }).fill(nextPassword);
-    await first.getByPlaceholder("Confirm new password").fill(nextPassword);
-    await first.getByRole("button", { name: "Update password" }).click();
-    await expect(first.getByText("Password updated successfully.")).toBeVisible();
-    expect((await signed.auth.signInWithPassword({ email, password })).error).toBeTruthy();
-    expect((await signed.auth.signInWithPassword({ email, password: nextPassword })).error).toBeNull();
-    await expect(first.getByRole("heading", { name: dashboard })).toBeVisible();
-    await first.getByRole("button", { name: "Logout" }).click();
-    await expect(first).toHaveURL(`${app}/login`);
-
-    // Use a real local Auth grant to exercise the callback's session handoff
-    // without contacting an external identity provider or delivering email.
-    const callback = await admin.auth.admin.generateLink({
-      type: "magiclink", email, options: { redirectTo: `${app}/auth/callback` },
-    });
-    expect(callback.error).toBeNull();
-    const callbackUrl = new URL(callback.data.properties!.action_link);
-    expect(callbackUrl.origin).toBe(auth);
-    if (callbackUrl.pathname === "/verify") callbackUrl.pathname = "/auth/v1/verify";
-    await first.goto(callbackUrl.toString());
+    // Real confirmation and recovery now use PKCE and are covered through
+    // Mailpit by beta02-auth.spec.ts. This fixture uses autoconfirm.
+    await credentials(first, email, "Sign in");
     await expect(first.getByRole("heading", { name: dashboard })).toBeVisible();
     const session = await first.evaluate(() => {
       const key = Object.keys(localStorage).find((candidate) => /^sb-.*-auth-token$/.test(candidate));
@@ -225,7 +194,8 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
     expect((await admin.auth.admin.signOut(session!.access_token, "global")).error).toBeNull();
     await first.clock.setFixedTime(new Date((session!.expires_at + 120) * 1000));
     await first.goto(`${app}/founder-profile`);
-    await expect(first).toHaveURL(`${app}/login`);
+    await expect(first.getByRole("heading", { name: "Founder Profile", exact: true })).toHaveCount(0);
+    await expect(first.getByRole("link", { name: /sign in again|sign in to check/i }).or(first.getByRole("heading", { name: "Welcome back" }))).toBeVisible();
 
   } finally {
     await Promise.all([desktop.close(), mobile.close()]);

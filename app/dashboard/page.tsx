@@ -90,6 +90,8 @@ export default function DashboardPage() {
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [loadingData, setLoadingData] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
 
   const [scans, setScans] = useState<Scan[]>([]);
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
@@ -166,8 +168,17 @@ export default function DashboardPage() {
   }, [router]);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    router.push("/login");
+    setSigningOut(true);
+    setLogoutError(false);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) setLogoutError(true);
+      else router.replace("/login");
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   const savedOpportunities = useMemo(() => {
@@ -212,15 +223,17 @@ export default function DashboardPage() {
             </Button>
             <Button
               onClick={handleLogout}
+              disabled={signingOut}
               variant="ghost"
               className="h-11 px-4 py-0 text-gray-400 hover:text-white"
             >
-              Logout
+              {signingOut ? "Signing out…" : "Logout"}
             </Button>
           </>
         }
       />
 
+      {logoutError && <p role="alert" className="mt-4 text-violet-200">Could not sign out. Please try again.</p>}
       <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           label="Total scans"

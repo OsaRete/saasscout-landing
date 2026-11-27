@@ -228,3 +228,72 @@ docker exec -i supabase_db_saasscout-landing psql -X -U postgres -d postgres \
 Refresh a workspace page to recheck admission. Existing eligible named grants
 continue to apply. The privacy migration remains in force. This operation is
 for the local Docker stack only. Hosted admission requires separate acceptance.
+
+## BETA-02 onboarding and local Auth
+
+The Landing page reads the singleton release state on each request. When the gate
+is open, Join Free Beta links to `/register`. Closed Beta still allows account
+creation for named admission. Creating an Auth account does not grant workspace
+access. The former Landing waitlist form is retired and its stored records are
+preserved. Account confirmation, login, and Google all reach the same workspace
+gate. The existing Auth profile trigger supplies ordinary Free entitlements.
+
+### Callback contract
+
+Use `http://localhost:3000` as the local app and Supabase Auth Site URL and
+`http://localhost:3000/auth/callback` as the exact additional redirect. The
+Supabase API remains on its own loopback port. The loopback IP address and
+`localhost` are separate browser origins with separate sessions and PKCE
+verifiers. Start and finish the flow at the same origin and in the same browser
+profile. Open email links in the browser that requested them. If confirmation
+succeeds on another browser, sign in there with the confirmed account. Request a
+fresh recovery link if a verifier is missing or the link is expired. A new
+pending Auth flow in the same browser can replace the previous verifier.
+
+The browser exchanges a one-time Auth code at `/auth/callback`. Session persistence
+and renewal use Supabase's browser client. The callback uses fixed internal
+destinations, discards callback parameters from the address bar, and only shows
+the password update form after a successful recovery exchange. Previously issued
+links to `/update-password` lead to the reset request so the user can obtain a new
+link. Google falls back to email when the provider is disabled or its
+availability check fails. Hosted Google sign-in requires a real handshake in
+BETA-07.
+
+The checked-in config sets the local Site URL and callback. These settings are
+loaded when the local Auth container starts. The existing local Studio switch
+is a separate machine customization. For acceptance, enable email confirmation
+in a disposable stack with Mailpit. The active stack can retain its existing
+autoconfirm setting until a separately planned local restart.
+
+### Repeatable local acceptance
+
+1. Use unlinked disposable Supabase CLI workdirs. Set the project IDs to
+   `beta02-fresh` and `beta02-upgrade`. Give them unique local ports, including
+   API, database, and Mailpit on 56721/56722/56724 for fresh and
+   56621/56622/56624 for upgrade. The fresh stack starts with all migrations.
+   Start the upgrade stack through BETA-01 only. In the fresh fixture set
+   `auth.email.enable_confirmations = true`, use the built-in Mailpit, and
+   raise the fixture's local email limit as needed for test accounts.
+2. Verify each Docker container label, workdir, CLI status target, and the
+   disabled spending policy. Use a clean app workdir with only the fresh
+   fixture's Supabase environment, no provider keys, and Weekly scheduling
+   disabled. Build and run the app on `127.0.0.1:56800`. The Chromium test
+   maps `localhost:3000` to that listener and verifies the resolved port.
+3. Run `node scripts/beta02-admission-db.mjs upgrade <upgrade-workdir>` and
+   `BETA02_APP_ACCEPTANCE=1 node scripts/beta02-admission-db.mjs fresh <fresh-workdir>`.
+   The script requires the approved local fixture names, checks the target,
+   and returns its release gate to closed. It applies the grant migration
+   only to the named upgrade fixture.
+4. Use the database owner to open the verified fresh fixture gate. Run
+   `BETA02_DISPOSABLE_BROWSER=1 npx playwright test e2e/beta02-auth.spec.ts --project=chromium --workers=1`.
+   Set `BETA_ACCEPTANCE_CHROMIUM` if using an installed Chromium/Chrome.
+   Run with synthetic addresses and Mailpit. Close or stop the fixture after
+   testing. The active development stack requires separate approval before
+   applying the BETA-02 migration.
+
+The release gate remains a database-owner operation. Use the targeted
+`UPDATE ... WHERE singleton ... RETURNING open_free_beta` shown above against the
+independently verified database. The BETA-02 migration gives application
+`service_role` read-only access to this table. Browser roles have no grant.
+Verify the updated state before switching traffic or changing any separate
+spending, scheduling, or sharing controls.

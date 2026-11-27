@@ -48,6 +48,10 @@ export async function requireUser(req: Request) {
     error,
   } = await supabase.auth.getUser(token);
 
+  // Auth uses status 0 for transport failures.
+  if (error && (error.status === 0 || (error.status ?? 0) >= 500)) {
+    throw new AuthError("Identity could not be verified.", 503);
+  }
   if (error || !user) {
     throw new AuthError();
   }

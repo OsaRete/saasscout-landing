@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import { validationTestModule } from "./support/validation-module.ts";
 import { isFounderWorkspacePath } from "../lib/auth/workspace-path.ts";
 
@@ -24,6 +25,7 @@ function harness(t: TestContext, admitted: unknown = false, failure = false) {
       createClient: () => ({
         auth: { getUser: async (token: string) => {
           calls.push("auth");
+          if (token === "unavailable") return { error: new AuthRetryableFetchError("fixture transport failure", 0), data: {} };
           return token === "invalid" ? { error: true, data: {} } : {
             error: null, data: { user: { id: "owner-a", app_metadata: {},
               user_metadata: { beta_admitted: true, role: "service_role", plan: "paid" },
@@ -78,6 +80,9 @@ test("unavailable membership fails closed; missing/invalid identity never asks f
   h.calls.length = 0;
   await assert.rejects(requireUser(new Request("http://local.test")), { status: 401 });
   await assert.rejects(requireUser(h.req("invalid")), { status: 401 });
+  assert.deepEqual(h.calls, ["auth"]);
+  h.calls.length = 0;
+  await assert.rejects(requireUser(h.req("unavailable")), { status: 503 });
   assert.deepEqual(h.calls, ["auth"]);
 });
 

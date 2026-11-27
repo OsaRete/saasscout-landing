@@ -4,9 +4,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "@/app/supabase";
+import { authServiceUnavailable } from "@/lib/auth/browser-auth";
 import { isFounderWorkspacePath } from "@/lib/auth/workspace-path";
 
-type Admission = "checking" | "allowed" | "denied" | "signed_out" | "unavailable";
+type Admission = "checking" | "allowed" | "denied" | "closed" | "expired" | "signed_out" | "unavailable";
 
 /** Presentation only. requireUser and restrictive RLS independently enforce admission. */
 export default function BetaWorkspaceAccess({ children, validationAvailable }: {
@@ -31,8 +32,9 @@ export default function BetaWorkspaceAccess({ children, validationAvailable }: {
       let result: Admission = "unavailable";
       let userId: string | undefined;
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) result = "signed_out";
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if (error) result = authServiceUnavailable(error) ? "unavailable" : "expired";
+        else if (!session) result = "signed_out";
         else {
           userId = session.user.id;
           // Rechecking a valid session must not unmount unsaved workspace forms.
@@ -42,8 +44,13 @@ export default function BetaWorkspaceAccess({ children, validationAvailable }: {
             headers: { Authorization: `Bearer ${session.access_token}` },
             cache: "no-store",
           });
-          result = response.ok ? "allowed" : response.status === 403 ? "denied"
-            : response.status === 401 ? "signed_out" : "unavailable";
+          if (response.ok) result = "allowed";
+          else if (response.status === 401) result = "expired";
+          else if (response.status === 403) {
+            const { publicBeta } = await response.json();
+            if (publicBeta === "unavailable") result = "unavailable";
+            else result = publicBeta === "closed" ? "closed" : "denied";
+          }
         }
       } catch { /* Fixed safe state; do not disclose transport/configuration errors. */ }
       if (!cancelled && revision === current) {
@@ -71,7 +78,9 @@ export default function BetaWorkspaceAccess({ children, validationAvailable }: {
   if (!protectedPath || visibleAdmission === "allowed") return children;
   return <main className="mx-auto max-w-xl px-6 py-20 text-white" aria-live="polite">
     <h1 className="text-2xl font-semibold">{visibleAdmission === "checking" ? "Checking access…" : "SaaSScout Free Beta"}</h1>
-    {visibleAdmission === "denied" && <p className="mt-4 text-slate-300">Verify your email to continue. If your account is restricted or Beta is not open yet, contact support.</p>}
+    {visibleAdmission === "closed" && <p className="mt-4 text-slate-300">Public Beta is currently closed. Workspace access requires a verified account with active Beta access.</p>}
+    {visibleAdmission === "denied" && <p className="mt-4 text-slate-300">Workspace access is unavailable for this account. Verify your email if needed, or contact support.</p>}
+    {visibleAdmission === "expired" && <p className="mt-4 text-slate-300">Your session expired. <Link href="/login?reason=session-expired" className="text-violet-300">Sign in again</Link>.</p>}
     {visibleAdmission === "signed_out" && <p className="mt-4"><Link href="/login" className="text-violet-300">Sign in to check your Beta access</Link></p>}
     {visibleAdmission === "unavailable" && <p className="mt-4 text-slate-300">Access could not be verified. Please try again.</p>}
     {visibleAdmission !== "checking" && <button className="mt-6 rounded-lg bg-violet-600 px-4 py-2" onClick={() => setRetry((value) => value + 1)}>Check again</button>}

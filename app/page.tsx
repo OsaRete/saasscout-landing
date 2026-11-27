@@ -1,8 +1,7 @@
-"use client";
-
 import Image from "next/image";
 import Link from "next/link";
-import BetaSignupForm from "./BetaSignupForm";
+import { connection } from "next/server";
+import { getPublicBetaStatus } from "@/lib/auth/public-beta";
 import HeroCarousel from "./HeroCarousel";
 
 const workflowSteps = [
@@ -95,7 +94,12 @@ const clarityItems = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
+  await connection();
+  const betaStatus = await getPublicBetaStatus();
+  const betaOpen = betaStatus === "open";
+  const betaHref = betaOpen ? "/register" : "#join-beta";
+  const betaLabel = betaOpen ? "Join Free Beta" : "Beta access";
   return (
     <main className="min-h-screen overflow-hidden bg-[#050816] text-white">
       <div className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(circle_at_top_left,_rgba(124,58,237,0.22),_transparent_34%),radial-gradient(circle_at_top_right,_rgba(34,211,238,0.14),_transparent_30%),linear-gradient(180deg,_#050816_0%,_#060817_46%,_#03050d_100%)]" />
@@ -105,7 +109,7 @@ export default function Home() {
         <div className="mx-auto flex max-w-7xl justify-end gap-6">
           <span>AI-assisted market intelligence</span>
           <span>Evidence-first opportunity scans</span>
-          <span>Private beta for indie founders</span>
+          <span>Free Beta for indie founders</span>
         </div>
       </div>
 
@@ -149,12 +153,12 @@ export default function Home() {
               Login
             </Link>
 
-            <a
-              href="#beta-form"
+            <Link
+              href={betaHref}
               className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500"
             >
-              Join Beta
-            </a>
+              {betaLabel}
+            </Link>
           </div>
         </div>
       </nav>
@@ -177,12 +181,12 @@ export default function Home() {
           </p>
 
           <div className="mt-9 flex flex-col gap-4 sm:flex-row">
-            <a
-              href="#beta-form"
+            <Link
+              href={betaHref}
               className="rounded-2xl bg-violet-600 px-7 py-4 text-center font-bold text-white shadow-xl shadow-violet-600/30 transition hover:-translate-y-0.5 hover:bg-violet-500"
             >
-              Join the private beta
-            </a>
+              {betaLabel}
+            </Link>
 
             <a
               href="#examples"
@@ -379,7 +383,7 @@ export default function Home() {
       <section className="mx-auto max-w-7xl px-6 py-24">
         <div className="rounded-[2rem] border border-white/10 bg-[#0B1020] p-10 text-center shadow-2xl md:p-14">
           <p className="text-sm font-semibold uppercase tracking-widest text-violet-400">
-            Private beta app
+            Free Beta workspace
           </p>
 
           <h2 className="mt-4 text-4xl font-bold tracking-tight md:text-5xl">
@@ -399,12 +403,12 @@ export default function Home() {
               Open App
             </Link>
 
-            <a
-              href="#beta-form"
+            <Link
+              href="/register"
               className="rounded-xl border border-white/10 px-6 py-3 font-semibold text-gray-300 transition hover:bg-white/5 hover:text-white"
             >
-              Join Waitlist
-            </a>
+              Create an account
+            </Link>
           </div>
         </div>
       </section>
@@ -420,13 +424,15 @@ export default function Home() {
           />
 
           <h2 className="text-4xl font-bold tracking-tight md:text-5xl">
-            Join the beta for evidence-assisted opportunity research.
+            SaaSScout Free Beta
           </h2>
 
           <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-gray-300">
-            Get early access to a market intelligence workflow for finding
-            recurring pain, reviewing evidence, and deciding which SaaS
-            opportunities deserve your next validation step.
+            {betaOpen
+              ? "Create a Free account to start your workspace. No invitation is required."
+              : betaStatus === "closed"
+                ? "Public Beta is currently closed. Founders with active Beta access can sign in."
+                : "Beta availability is temporarily unavailable. You can still sign in to check your access."}
           </p>
 
           <div className="mx-auto mt-8 flex max-w-xl flex-col justify-center gap-4 sm:flex-row">
@@ -437,17 +443,14 @@ export default function Home() {
               Open App
             </Link>
 
-            <a
-              href="#beta-form"
+            <Link
+              href="/register"
               className="rounded-xl border border-white/10 px-6 py-3 font-semibold text-gray-300 transition hover:bg-white/5 hover:text-white"
             >
-              Join Waitlist
-            </a>
+              Create an account
+            </Link>
           </div>
 
-          <div id="beta-form">
-            <BetaSignupForm />
-          </div>
         </div>
       </section>
 

@@ -25,7 +25,7 @@ test("signed-out visitors are redirected", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Project inquiry" })).toHaveCount(0);
 });
 
-for (const [status, message] of [[403, "Verify your email to continue"], [503, "Access could not be verified"]] as const) {
+for (const [status, message] of [[403, "Workspace access is unavailable for this account"], [503, "Access could not be verified"]] as const) {
   test(`membership result ${status} keeps the form closed with safe guidance`, async ({ page }) => {
     await mockMembership(page, status);
     await page.goto(`${base}${path}`);
