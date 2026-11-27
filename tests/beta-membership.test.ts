@@ -86,7 +86,7 @@ test("unavailable membership fails closed; missing/invalid identity never asks f
   assert.deepEqual(h.calls, ["auth"]);
 });
 
-for (const route of ["discover-opportunities", "collect-sources", "admin/users", "scan/acceptance", "scan/workflow", "saved-ideas", "validation/subjects"]) {
+for (const route of ["discover-opportunities", "collect-sources", "admin/users", "scan/workflow", "saved-ideas", "validation/subjects"]) {
   test(`direct ${route} request stops at membership before body/provider/privileged work`, async (t) => {
     const h = harness(t);
     if (route.startsWith("validation/")) {
@@ -106,6 +106,13 @@ for (const route of ["discover-opportunities", "collect-sources", "admin/users",
     assert.deepEqual(h.calls, ["auth", "application_beta_access"]);
   });
 }
+
+test("retired Scan acceptance returns 410 before authentication or privileged work", async (t) => {
+  const h = harness(t);
+  const { POST } = h.load("app/api/scan/acceptance/route.ts") as { POST(r: Request): Promise<Response> };
+  assert.equal((await POST(h.req())).status, 410);
+  assert.deepEqual(h.calls, []);
+});
 
 test("direct weekly-intelligence reads require membership and expose no POST handler", async (t) => {
   const h = harness(t);

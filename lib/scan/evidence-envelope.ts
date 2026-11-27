@@ -19,6 +19,7 @@ export type UntrustedEvidenceItem = {
   trustLevel: "untrusted_evidence";
   normalizedContent: string;
   boundedLength: number;
+  truncated: boolean;
 };
 
 export type EvidenceEnvelopeInput = {
@@ -65,7 +66,9 @@ export function createUntrustedEvidenceItem(
   options: { maxLength?: number } = {},
 ): UntrustedEvidenceItem {
   const maxLength = options.maxLength ?? DEFAULT_EVIDENCE_ITEM_MAX_LENGTH;
-  const normalizedContent = normalizeEvidenceContent(input.content, maxLength);
+  const normalized = normalizeEvidenceContent(input.content);
+  // A character bound can fall between the two UTF-16 units of an emoji.
+  const normalizedContent = normalized.slice(0, maxLength).replace(/[\uD800-\uDBFF]$/u, "");
 
   return {
     evidenceId: normalizeEvidenceId(input.evidenceId),
@@ -73,6 +76,7 @@ export function createUntrustedEvidenceItem(
     trustLevel: "untrusted_evidence",
     normalizedContent,
     boundedLength: normalizedContent.length,
+    truncated: normalized.length > normalizedContent.length,
   };
 }
 
@@ -147,11 +151,9 @@ function normalizeEvidenceId(value: string | undefined): string {
   return normalized || "evidence-001";
 }
 
-function normalizeEvidenceContent(content: string, maxLength: number): string {
-  const escaped = DELIMITER_TOKEN_REPLACEMENTS.reduce(
+function normalizeEvidenceContent(content: string): string {
+  return DELIMITER_TOKEN_REPLACEMENTS.reduce(
     (current, [pattern, replacement]) => current.replace(pattern, replacement),
     content.trim().replace(/\r\n?/g, "\n"),
   );
-
-  return escaped.length > maxLength ? escaped.slice(0, maxLength) : escaped;
 }

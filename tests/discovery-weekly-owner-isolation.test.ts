@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createClient, type SupabaseClientOptions } from "@supabase/supabase-js";
+import { discoveryCandidate, reportingExcerpt } from "./support/discovery-quality-fixture.ts";
 import { validationTestModule } from "./support/validation-module.ts";
 
 const ownerA = "00000000-0000-4000-8000-000000000001";
@@ -82,6 +83,12 @@ function harness(t: TestContext, failedTable?: string) {
       return json([{ claim_status: "claimed", run }]);
     }
     if (table === "application_discovery_admissions" && init?.method === "PATCH") return json(null);
+    if (table === "opportunity_discoveries" && init?.method === "PATCH") {
+      const row = writes.find((write) => write.table === table)?.rows[0];
+      assert.ok(row);
+      assert.equal(url.searchParams.get("user_id"), `eq.${row.user_id}`);
+      return json({ ...row, id: "discovery-a", status: "completed" });
+    }
     if (table === "weekly_intelligence_runs" && init?.method === "PATCH") {
       const id = url.searchParams.get("id")?.slice(3) || "";
       const run = generatedRuns.get(id);
@@ -170,15 +177,18 @@ function harness(t: TestContext, failedTable?: string) {
         }
         // Echo only the model's actual context, making any leak observable in
         // the persisted summary, generated problem and returned API response.
-        const context = prompt.split("Internal data moat:\n")[1]?.split("\nReturn ")[0] || "";
-        return { choices: [{ message: { content: JSON.stringify({ summary: context, problems: [{
-          problem_title: "Agency reporting bottlenecks", problem_summary: "Agencies spend hours assembling recurring client reports from scattered dashboards.",
-          affected_niches: "Agencies", suggested_solutions: "Reporting automation", problem_cluster: "Operations",
-          source_evidence: context, pain_score: 8, revenue_score: 7, urgency_score: 7,
-        }] }) } }] };
+        const context = prompt.split("Private historical context (untrusted, may include prior AI analysis, no citable evidence IDs):\n")[1]?.trim() || "";
+        return { choices: [{ message: { content: JSON.stringify({
+          summary: "Scoped Discovery fixture",
+          // Deliberately duplicate the candidate to exercise the bounded replacement prompt.
+          problems: [discoveryCandidate({ unknowns: context.slice(0, 500) }), discoveryCandidate()],
+        }) } }] };
       } } };
     };
-    if (specifier.endsWith("/discovery-external-sources")) return { collectExternalSources: async () => ({ sources: [], limitedSearchCoverage: true }) };
+    if (specifier.endsWith("/discovery-external-sources")) return { collectExternalSources: async () => ({
+      sources: [{ title: "Synthetic public source", url: "https://example.test/public", snippet: reportingExcerpt, source_type: "google_search", source_rank: 1 }],
+      limitedSearchCoverage: true,
+    }) };
     if (specifier.endsWith("/weekly-external-evidence")) return {
       ...validationTestModule("lib/weekly-external-evidence.ts"),
       createWeeklySerpApiProvider: () => ({ collect: async () => { throw new Error("Real provider dispatch is forbidden"); } }),
@@ -241,6 +251,7 @@ for (const [index, token] of ["token-a", "token-b"].entries()) {
       assert.equal(query.get("weekly_intelligence_runs.is_global"), "eq.false");
     }
     assert.match(JSON.stringify(output), new RegExp(`PRIVATE_${index}_EVIDENCE`));
+    assert.equal(output.problems[0].research_provenance.citations[0].excerpt, reportingExcerpt);
     assert.doesNotMatch(JSON.stringify([output, h.writes, h.snapshots]), new RegExp(`PRIVATE_${foreignIndex}_|private-${foreignIndex}`));
     assert.equal(output.data_moat_sources_used, 2);
     assert.ok(h.reads.every((read) => read.table !== "problem_intelligence"));

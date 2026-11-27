@@ -19,7 +19,7 @@ function normalizedItems(items: ScanWorkflowInput["externalSnippets"] | ScanWork
 }
 
 /** Builds the authoritative identity only after the server has parsed all evidence. */
-export function buildScanRequestFingerprint(userId: string, input: ScanWorkflowInput) {
+export function buildScanRequestFingerprint(userId: string, input: ScanWorkflowInput, discoveryProblemId?: string) {
   const canonical = {
     version: SCAN_REQUEST_FINGERPRINT_VERSION,
     userId,
@@ -35,6 +35,7 @@ export function buildScanRequestFingerprint(userId: string, input: ScanWorkflowI
     uploadedContentHashes: (input.files ?? []).map((file) => digest(file.bytes)).sort(),
     externalSnippets: normalizedItems(input.externalSnippets),
     discoverContext: normalizedItems(input.discoverContext),
+    ...(discoveryProblemId ? { discoveryProblemId } : {}),
   };
 
   return Object.freeze({ version: SCAN_REQUEST_FINGERPRINT_VERSION, fingerprint: digest(JSON.stringify(canonical)) });

@@ -5,8 +5,10 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
+  DISCOVERY_PROMPT_VERSION,
   INSUFFICIENT_DISCOVERY_EVIDENCE,
   LEGACY_DISCOVERY_EVIDENCE_PLACEHOLDER,
+  type DiscoveryResearch,
 } from "../../lib/intelligence/discovery-response-normalization";
 import { supabase } from "../supabase";
 import { Button, EmptyState, LoadingState, Notice } from "../../components/ui";
@@ -52,6 +54,7 @@ type DiscoveredProblem = {
   problem_cluster?: string | null;
   build_difficulty: string | null;
   source_evidence: string | null;
+  research_provenance?: DiscoveryResearch | null;
   created_at: string;
 };
 
@@ -69,7 +72,7 @@ type FounderMatch = {
 };
 
 const limitedCoverageMessage = "Live search coverage was limited for this run.";
-const insufficientEvidenceMessage = "Insufficient evidence. Discovery found no usable market or internal sources, so no opportunities were generated.";
+const insufficientEvidenceMessage = "Insufficient evidence. Discovery found no source excerpts that support a specific opportunity.";
 
 function displaySourceEvidence(value: string | null, sourceCount?: number) {
   const evidence = value?.trim();
@@ -91,26 +94,12 @@ function formatDate(date: string) {
   });
 }
 
-function scoreWidth(score: number | null | undefined) {
-  return `${Math.min(100, Math.max(0, Number(score || 0) * 10))}%`;
-}
-
 function getOpportunityScore(problem: DiscoveredProblem) {
-  return Number(
-    problem.opportunity_score ??
-      ((Number(problem.pain_score || 0) +
-        Number(problem.revenue_score || 0) +
-        Number(problem.urgency_score || 0)) /
-        3) *
-        10
-  );
-}
-
-function getScoreLabel(score: number) {
-  if (score >= 85) return "High-confidence opportunity";
-  if (score >= 70) return "Promising opportunity";
-  if (score >= 50) return "Early opportunity";
-  return "New signal";
+  const research = problem.research_provenance;
+  if (research?.version !== DISCOVERY_PROMPT_VERSION ||
+      research.citations.some((citation) => citation.relationship === "contradicts") ||
+      new Set(research.citations.map((citation) => citation.sourceGroup)).size < 2) return null;
+  return problem.opportunity_score ?? null;
 }
 
 function getFounderFitLabel(score: number) {
@@ -225,7 +214,7 @@ export default function DiscoverPage() {
   ), [founderMatches]);
 
   const selectedProblems = useMemo(() => {
-    if (!selectedDiscovery) return [];
+    if (selectedDiscovery?.status !== "completed") return [];
 
     return problems
       .filter((problem) => problem.discovery_id === selectedDiscovery.id)
@@ -233,8 +222,8 @@ export default function DiscoverPage() {
         const founderA = founderMatchesByProblem.get(a.id)?.founder_fit_score || 0;
         const founderB = founderMatchesByProblem.get(b.id)?.founder_fit_score || 0;
 
-        const scoreA = getOpportunityScore(a) + founderA * 0.4;
-        const scoreB = getOpportunityScore(b) + founderB * 0.4;
+        const scoreA = (getOpportunityScore(a) ?? 0) + founderA * 0.4;
+        const scoreB = (getOpportunityScore(b) ?? 0) + founderB * 0.4;
 
         return scoreB - scoreA;
       });
@@ -282,6 +271,11 @@ export default function DiscoverPage() {
         setMessage(result.limited_search_coverage
           ? `${insufficientEvidenceMessage} ${limitedCoverageMessage}`
           : insufficientEvidenceMessage);
+        return;
+      }
+
+      if (result.outcome === "no_new_opportunities") {
+        setMessage("Discovery found signals already covered in your history.");
         return;
       }
 
@@ -351,7 +345,7 @@ export default function DiscoverPage() {
     }
   }
 
-  async function handlePrepareDeepScan(problem: DiscoveredProblem, niches: string[]) {
+  async function handlePrepareDeepScan(problem: DiscoveredProblem) {
     if (!userId) return;
 
     const {
@@ -381,26 +375,7 @@ export default function DiscoverPage() {
       return;
     }
 
-    const marketParam = encodeURIComponent(niches[0] || problem.problem_title);
-
-    const evidenceParam = encodeURIComponent(`${problem.problem_title}
-
-${problem.problem_summary || ""}
-
-Affected niches:
-${problem.affected_niches || ""}
-
-Suggested solutions:
-${problem.suggested_solutions || ""}
-
-Source evidence:
-${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_sources_analyzed) || ""}`);
-
-    router.push(
-      `/scan?market=${marketParam}&evidence=${evidenceParam}&discoveryId=${problem.discovery_id}&problemId=${problem.id}&problemTitle=${encodeURIComponent(
-        problem.problem_title
-      )}`
-    );
+    router.push(`/scan?discoveryProblemId=${encodeURIComponent(problem.id)}`);
   }
 
   if (loadingAuth || loadingData) {
@@ -460,7 +435,7 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
 
               <p className="mt-5 max-w-3xl text-gray-400">
                 Discover analyzes available external sources and your Weekly Intelligence history.
-                Review opportunities ranked by evidence, buying intent, frequency, source quality, and founder fit.
+                Review source excerpts, business hypotheses, and suggested validation steps.
               </p>
 
               <div className="mt-6 flex flex-wrap gap-3 text-xs">
@@ -560,18 +535,22 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                 <section className="mt-8 rounded-3xl border border-white/10 bg-[#0B1020] p-7">
                   <h2 className="text-2xl font-bold">Discovery Summary</h2>
                   <p className="mt-4 max-w-4xl leading-relaxed text-gray-400">
-                    {selectedDiscovery.summary ||
-                      "No Discovery summary is available."}
+                    {selectedDiscovery.status === "completed"
+                      ? selectedDiscovery.summary || "No Discovery summary is available."
+                      : selectedDiscovery.status === "failed" ? "This Discovery run failed." : "This Discovery run has not completed."}
                   </p>
                 </section>
 
                 <section className="mt-8 grid gap-6">
-                  {selectedProblems.map((problem, index) => {
+                  {selectedProblems.map((problem) => {
                     const niches = splitByPipe(problem.affected_niches);
                     const solutions = splitByPipe(problem.suggested_solutions);
                     const founderMatch = founderMatchesByProblem.get(problem.id);
 
                     const sourceEvidence = displaySourceEvidence(problem.source_evidence, selectedDiscovery.total_sources_analyzed);
+                    const research = problem.research_provenance?.version === DISCOVERY_PROMPT_VERSION ? problem.research_provenance : null;
+                    const supportingGroups = new Set(research?.citations
+                      .filter((citation) => citation.relationship === "supports").map((citation) => citation.sourceGroup)).size;
                     const opportunityScore = getOpportunityScore(problem);
                     const founderFitScore = Number(founderMatch?.founder_fit_score || 0);
 
@@ -579,10 +558,6 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                       <div key={problem.id} className="rounded-3xl border border-white/10 bg-[#0B1020] p-7 shadow-2xl">
                         <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
                           <div className="flex-1">
-                            <p className="text-sm text-cyan-400">
-                              Opportunity #{index + 1}
-                            </p>
-
                             <h3 className="mt-3 text-3xl font-bold">
                               {problem.problem_title}
                             </h3>
@@ -590,6 +565,7 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                             <p className="mt-4 max-w-4xl leading-relaxed text-gray-400">
                               {problem.problem_summary || "No summary available."}
                             </p>
+                            <p className="mt-2 text-xs text-gray-500">AI interpretation of the reported problem</p>
 
                             <div className="mt-5 flex flex-wrap gap-3">
                               <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-200">
@@ -597,7 +573,7 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                               </span>
 
                               <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
-                                Build difficulty: {problem.build_difficulty || "Medium"}
+                                Build difficulty: {problem.build_difficulty || "Unknown"}
                               </span>
                             </div>
                           </div>
@@ -605,13 +581,14 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                           <div className="grid w-full gap-4 md:grid-cols-2 xl:max-w-xl">
                             <div className="rounded-3xl border border-cyan-500/30 bg-cyan-500/10 p-5">
                               <p className="text-xs uppercase tracking-widest text-cyan-200">
-                                Opportunity Score
+                                AI prioritization score
                               </p>
                               <h4 className="mt-3 text-4xl font-bold">
-                                {opportunityScore.toFixed(1)}
+                                {opportunityScore?.toFixed(1) ?? "—"}
                               </h4>
                               <p className="mt-2 text-sm text-cyan-100/80">
-                                {sourceEvidence ? getScoreLabel(opportunityScore) : "Unverified interpretation"}
+                                {opportunityScore !== null ? "Model estimate for comparing research leads."
+                                  : research ? "Evidence is limited or mixed." : "Historical score basis unavailable."}
                               </p>
                             </div>
 
@@ -642,26 +619,6 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                           </div>
                         </div>
 
-                        <div className="mt-6 grid gap-4 md:grid-cols-5">
-                          {[
-                            { label: "Pain", value: problem.pain_score },
-                            { label: "Revenue", value: problem.revenue_score },
-                            { label: "Urgency", value: problem.urgency_score },
-                            { label: "Buying", value: problem.buying_signal_score },
-                            { label: "Frequency", value: problem.frequency_score },
-                          ].map((score) => (
-                            <div key={score.label}>
-                              <div className="mb-2 flex justify-between text-xs text-gray-400">
-                                <span>{score.label}</span>
-                                <span>{score.value || 0}/10</span>
-                              </div>
-                              <div className="h-2 overflow-hidden rounded-full bg-white/[0.06]">
-                                <div className="h-full rounded-full bg-cyan-500" style={{ width: scoreWidth(score.value) }} />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-
                         <div className="mt-6 grid gap-4 lg:grid-cols-3">
                           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
                             <h4 className="font-semibold">Affected Niches</h4>
@@ -675,7 +632,7 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                           </div>
 
                           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-                            <h4 className="font-semibold">SaaS Angles</h4>
+                            <h4 className="font-semibold">Solution hypotheses</h4>
                             <div className="mt-4 space-y-3">
                               {(solutions.length ? solutions : ["No solution angle available."]).map((item) => (
                                 <p key={item} className="rounded-xl bg-black/20 px-4 py-3 text-sm text-gray-300">
@@ -686,20 +643,54 @@ ${displaySourceEvidence(problem.source_evidence, selectedDiscovery?.total_source
                           </div>
 
                           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-                            <h4 className="font-semibold">Evidence</h4>
-                            <p className="mt-4 whitespace-pre-line break-words text-sm leading-relaxed text-gray-300">
-                              {sourceEvidence || "No traceable source evidence is available for this opportunity."}
-                            </p>
+                            <h4 className="font-semibold">Source excerpts</h4>
+                            {research ? (
+                              <>
+                                <p className="mt-2 text-sm text-gray-400">
+                                  {supportingGroups} distinct supporting {supportingGroups === 1 ? "source group" : "source groups"}.
+                                  Review each excerpt for relevance to the AI interpretation.
+                                </p>
+                                <ul className="mt-4 space-y-3">
+                                  {research.citations.map((citation) => (
+                                    <li key={citation.evidenceId} className="break-words text-sm text-gray-300">
+                                      <a className="text-cyan-300 underline" href={citation.url} target="_blank" rel="noreferrer">{citation.title}</a>
+                                      <span className="ml-2 text-xs text-gray-400">{citation.relationship === "contradicts" ? "Contradictory report" : "Cited in support"}</span>
+                                      <blockquote className="mt-1">“{citation.excerpt}”</blockquote>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </>
+                            ) : (
+                              <p className="mt-4 whitespace-pre-line break-words text-sm text-gray-300">
+                                Historical provenance is unknown.{sourceEvidence ? ` Recorded note:
+${sourceEvidence}` : ""}
+                              </p>
+                            )}
 
                             <button
                               type="button"
-                              onClick={() => handlePrepareDeepScan(problem, niches)}
+                              onClick={() => handlePrepareDeepScan(problem)}
                               className="mt-5 flex w-full items-center justify-center rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-violet-500"
                             >
                               Prepare Deep Scan
                             </button>
                           </div>
                         </div>
+                        {research && (
+                          <dl className="mt-6 grid gap-4 text-sm md:grid-cols-2">
+                            {[
+                              ["Reported alternatives and limitations", research.alternatives],
+                              ["Unknowns and conflicting evidence", research.unknowns],
+                              ["Business model hypothesis", research.businessHypothesis],
+                              ["Next validation step", research.nextStep],
+                            ].map(([label, value]) => (
+                              <div key={label} className="rounded-2xl border border-white/10 p-4">
+                                <dt className="font-semibold">{label}</dt>
+                                <dd className="mt-2 text-gray-300">{value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
                       </div>
                     );
                   })}

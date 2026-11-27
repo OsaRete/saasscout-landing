@@ -22,8 +22,8 @@ export type DiscoverDeduplicationDiagnostics = Readonly<{
   diversityRejectedCount: number;
 }>;
 
-export type DiscoverDeduplicationResult = Readonly<{
-  accepted: DiscoverDeduplicationCandidate[];
+export type DiscoverDeduplicationResult<T extends DiscoveredProblem = DiscoveredProblem> = Readonly<{
+  accepted: T[];
   rejected: DiscoverDeduplicationDecision[];
   diagnostics: DiscoverDeduplicationDiagnostics;
 }>;
@@ -137,16 +137,16 @@ function isLowDiversityCandidate(candidate: DiscoverHistoricalProblem, accepted:
   return accepted.some((item) => combinedSimilarity(candidate, item) >= 0.35);
 }
 
-export function deduplicateDiscoverProblems({
+export function deduplicateDiscoverProblems<T extends DiscoveredProblem>({
   candidates,
   userHistory = [],
   targetCount = 8,
 }: {
-  candidates: DiscoverDeduplicationCandidate[];
+  candidates: T[];
   userHistory?: DiscoverHistoricalProblem[];
   targetCount?: number;
-}): DiscoverDeduplicationResult {
-  const accepted: DiscoverDeduplicationCandidate[] = [];
+}): DiscoverDeduplicationResult<T> {
+  const accepted: T[] = [];
   const rejected: DiscoverDeduplicationDecision[] = [];
 
   for (const candidate of candidates) {

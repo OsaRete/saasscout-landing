@@ -60,6 +60,7 @@ describe("collectExternalSources", () => {
               id: "tweet-1",
               text: "Our agency business is wasting time on manual workflow and client operations every day.",
               lang: "en",
+              created_at: "2026-11-25T13:00:00Z",
               public_metrics: {
                 like_count: 4,
                 reply_count: 3,
@@ -90,12 +91,18 @@ describe("collectExternalSources", () => {
       requestedUrls.some((url) => url.startsWith("https://api.x.com/2/tweets/search/recent")),
       true
     );
-    assert.deepEqual(sources, [
+    assert.equal(sources.length, 2);
+    for (const source of sources) assert.ok(source.collected_at && Number.isFinite(Date.parse(source.collected_at)));
+    assert.deepEqual(sources.map(({ collected_at, ...source }) => {
+      assert.ok(collected_at);
+      return source;
+    }), [
       {
         title: "Manual workflow for agency clients",
         url: "https://example.com/manual-workflow",
         snippet: "Agencies wasting time in google sheets for client operations.",
         source_type: "google_search",
+        published_at: null,
         source_rank: 3,
         signal_score: 0,
         category: "Sales",
@@ -105,6 +112,7 @@ describe("collectExternalSources", () => {
         url: "https://x.com/i/web/status/tweet-1",
         snippet: "Our agency business is wasting time on manual workflow and client operations every day.",
         source_type: "x",
+        published_at: "2026-11-25T13:00:00.000Z",
         source_rank: 1,
         signal_score: 17,
         category: "Sales",

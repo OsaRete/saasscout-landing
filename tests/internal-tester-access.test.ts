@@ -52,8 +52,8 @@ test("Scan UI uses the authenticated capability response and has no email author
   assert.match(route, /const user = await requireUser\(request\)/);
   assert.match(route, /resolveUserCapabilities\(user\.id\)/);
   assert.match(page, /fetch\("\/api\/user\/capabilities"/);
-  assert.match(page, /capabilities\?\.isInternalTester && capabilities\.unlimitedScans/);
-  assert.match(page, /Internal tester · Unlimited scans/);
+  assert.match(page, /capabilities\?\.unlimitedScans \?/);
+  assert.match(page, /capabilities\.isOwnerAdministrator \? "Owner administrator" : "Internal tester"/);
   assert.doesNotMatch(page, /ADMIN_EMAIL|cedeomartineze@gmail\.com|Admin · Unlimited scans/);
 });
 

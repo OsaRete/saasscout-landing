@@ -90,7 +90,8 @@ test("adversarial parsed JSON durable validation coverage", async () => {
 test("PR 9.2 semantic hardening rejects trusted-intent, evidence, extraction, diagnostics, provenance and taxonomy contradictions", async () => {
   const { artifact } = await makeArtifact();
   const base = JSON.parse(canonicalSerializeScanIntelligenceArtifact(artifact));
-  const valid = (mutate: (x: Record<string, unknown>) => void) => { const x = JSON.parse(JSON.stringify(base)); mutate(x); return rehashArtifact(x); };
+  type MutableArtifact = Record<string, unknown> & { provenance: Record<string, unknown> };
+  const valid = (mutate: (x: MutableArtifact) => void) => { const x = JSON.parse(JSON.stringify(base)); mutate(x); return rehashArtifact(x); };
   const cases = [
     valid((x) => { x.intent.submitted.extra = "x"; }),
     valid((x) => { x.intent.submitted.market = 7; }),
@@ -117,12 +118,17 @@ test("PR 9.2 semantic hardening rejects trusted-intent, evidence, extraction, di
     valid((x) => { x.quality.solutionDiagnostics.namedAlternativesWithEvidence = 2; }),
     valid((x) => { x.quality.solutionDiagnostics.validationReadiness = "ready"; }),
     valid((x) => { x.quality.solutionDiagnostics.categoryCount = 99; }),
-    valid((x) => { x.provenance.problemPromptVersion = "scan-analyze-evidence@2"; }),
+    valid((x) => { x.provenance.problemPromptVersion = "scan-analyze-evidence@1"; }),
+    valid((x) => { x.provenance.problemPromptVersion = "scan-analyze-evidence@3"; }),
     valid((x) => { x.provenance.problemValidatorVersion = "scan-output-validation@2"; }),
     valid((x) => { x.provenance.solutionPromptVersion = "scan-solution-intelligence@2"; }),
     valid((x) => { x.provenance.solutionValidatorVersion = "scan-solution-intelligence-validator@2"; }),
     valid((x) => { x.quality.score100 = 99; }),
   ];
+  validateScanIntelligenceArtifact(valid((x) => {
+    x.provenance.problemPromptVersion = "scan-analyze-evidence@1";
+    x.provenance.solutionPromptVersion = "scan-solution-intelligence@1";
+  }));
   for (const c of cases) assert.throws(() => validateScanIntelligenceArtifact(c), ScanIntelligenceArtifactValidationError);
   for (const mutate of [
     (x: Record<string, unknown>) => { delete x.problemIntelligence.grounding; },

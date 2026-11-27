@@ -20,7 +20,8 @@ test("Results no longer presents legacy confidence_score as opportunity validati
   const source = resultsPage();
   assert.doesNotMatch(source, /label="Confidence"/);
   assert.doesNotMatch(source, /confidence_score \|\| 7/);
-  assert.match(source, /Engine Confidence/);
+  assert.doesNotMatch(source, /Engine Confidence/);
+  assert.match(source, /validationView \? "Validation assessment" : "Solution fit estimate"/);
 });
 
 test("Results presents internal engine output as Evidence Alignment", () => {

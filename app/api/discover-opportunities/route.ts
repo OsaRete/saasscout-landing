@@ -40,7 +40,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Discover opportunities error:", error);
+    console.error("Discover opportunities request failed.", { category: error instanceof Error ? error.name : "unknown" });
 
     // The OpenAI SDK wraps a fetch rejection as a connection error.
     const budgetError = error instanceof ProviderBudgetError ? error

@@ -7,13 +7,15 @@ import { ModelJsonError, parseStrictModelJson } from "./model-json.ts";
 import { computeSolutionIntelligenceDiagnostics, SOLUTION_INTELLIGENCE_VERSION, SolutionIntelligenceValidationError, validateSolutionIntelligenceOutput, type SolutionIntelligenceDiagnostics, type SolutionIntelligenceResult } from "./solution-intelligence.ts";
 import type { EvidenceEnvelopeInput, TrustedUserIntent } from "./evidence-envelope.ts";
 
+export const SOLUTION_INTELLIGENCE_PROMPT_VERSION = "scan-solution-prompt@2" as const;
+
 type ChatClient = Pick<OpenAI["chat"]["completions"], "create">;
 export type SolutionIntelligenceFailureKind = "generation" | "json" | "validation" | "grounding" | "diagnostics" | "configuration";
 export type SolutionGroundingFailureDiagnostics = Readonly<{ validationReason: string; failingPath: string; failingOpportunityIndex?: number; failingSolutionIndex?: number; suppliedEvidenceRefCount: number; recognizedEvidenceRefCount: number; unknownEvidenceIds: readonly string[]; allowedEvidenceIdCount: number }>;
 export class SolutionIntelligenceServiceError extends Error { readonly kind: SolutionIntelligenceFailureKind; readonly code: string; readonly diagnostics?: SolutionGroundingFailureDiagnostics; constructor(kind: SolutionIntelligenceFailureKind, code: string, diagnostics?: SolutionGroundingFailureDiagnostics) { super("Solution Intelligence could not be safely generated."); this.name = "SolutionIntelligenceServiceError"; this.kind = kind; this.code = code; this.diagnostics = diagnostics; } }
-export type SolutionIntelligenceServiceInput = Readonly<{ intent: TrustedUserIntent; evidence: readonly EvidenceEnvelopeInput[]; allowedEvidenceIds: readonly string[]; derivedProblemContext?: DerivedAnalysisContext; model?: string; client?: ChatClient; now?: () => number }>;
+export type SolutionIntelligenceServiceInput = Readonly<{ intent: TrustedUserIntent; evidence: readonly EvidenceEnvelopeInput[]; allowedEvidenceIds: readonly string[]; derivedProblemContext?: DerivedAnalysisContext; derivedDiscoveryContext?: DerivedAnalysisContext; model?: string; client?: ChatClient; now?: () => number }>;
 export type SolutionIntelligenceModelOutput = string;
-export type SolutionIntelligenceTechnicalMetadata = Readonly<{ solutionIntelligenceVersion: typeof SOLUTION_INTELLIGENCE_VERSION; promptVersion: typeof SOLUTION_INTELLIGENCE_VERSION; model: string; validatorVersion: "scan-solution-intelligence-validator@1" }>;
+export type SolutionIntelligenceTechnicalMetadata = Readonly<{ solutionIntelligenceVersion: typeof SOLUTION_INTELLIGENCE_VERSION; promptVersion: typeof SOLUTION_INTELLIGENCE_PROMPT_VERSION; model: string; validatorVersion: "scan-solution-intelligence-validator@1" }>;
 export type SolutionIntelligenceServiceResult = Readonly<{ output: SolutionIntelligenceResult; diagnostics: SolutionIntelligenceDiagnostics; technicalMetadata: SolutionIntelligenceTechnicalMetadata; durationMs: number }>;
 
 export async function generateSolutionIntelligenceModelOutput(input: SolutionIntelligenceServiceInput): Promise<SolutionIntelligenceModelOutput> {
@@ -21,7 +23,7 @@ export async function generateSolutionIntelligenceModelOutput(input: SolutionInt
   const client = input.client ?? createOpenRouterClient().chat.completions;
   if (!process.env.OPENROUTER_API_KEY && !input.client) throw new SolutionIntelligenceServiceError("configuration", "provider_configuration_missing");
   try {
-    const completion = await client.create({ model, response_format: { type: "json_object" }, messages: [{ role: "system", content: "You produce evidence-grounded Solution Intelligence as strict JSON only." }, { role: "user", content: buildSolutionIntelligencePrompt({ intent: input.intent, evidence: [...input.evidence], derivedAnalysis: input.derivedProblemContext }) }], temperature: 0.25, max_tokens: 3200 });
+    const completion = await client.create({ model, response_format: { type: "json_object" }, messages: [{ role: "system", content: "You produce evidence-grounded Solution Intelligence as strict JSON only." }, { role: "user", content: buildSolutionIntelligencePrompt({ intent: input.intent, evidence: [...input.evidence], derivedAnalysis: input.derivedProblemContext, derivedDiscovery: input.derivedDiscoveryContext }) }], temperature: 0.25, max_tokens: 3200 });
     const choice = completion.choices[0];
     const content = String(choice?.message?.content ?? "");
     console.info("Scan solution model generation diagnostics", { event:"scan_solution_model_generation_diagnostics", model, finishReason:choice?.finish_reason ?? "unknown", contentLength:content.length });
@@ -76,7 +78,7 @@ export function computeValidatedSolutionIntelligenceDiagnostics(output: Solution
 }
 
 export function solutionIntelligenceTechnicalMetadata(input: SolutionIntelligenceServiceInput): SolutionIntelligenceTechnicalMetadata {
-  return Object.freeze({ solutionIntelligenceVersion: SOLUTION_INTELLIGENCE_VERSION, promptVersion: SOLUTION_INTELLIGENCE_VERSION, model: input.model ?? SCAN_MODEL_ID, validatorVersion: "scan-solution-intelligence-validator@1" as const });
+  return Object.freeze({ solutionIntelligenceVersion: SOLUTION_INTELLIGENCE_VERSION, promptVersion: SOLUTION_INTELLIGENCE_PROMPT_VERSION, model: input.model ?? SCAN_MODEL_ID, validatorVersion: "scan-solution-intelligence-validator@1" as const });
 }
 
 export async function generateSolutionIntelligence(input: SolutionIntelligenceServiceInput): Promise<SolutionIntelligenceServiceResult> {

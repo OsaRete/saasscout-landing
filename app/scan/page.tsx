@@ -10,7 +10,6 @@ import {
   classifyScanManualFile,
   hasUsefulManualEvidence,
   normalizeScanManualIntent,
-  normalizeScanManualLegacyContext,
 } from "@/lib/scan/manual-contract";
 
 const MAX_FILE_SIZE_MB = 5;
@@ -65,10 +64,14 @@ function ScanPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const discoveryIdParam = searchParams.get("discoveryId");
-  const problemIdParam = searchParams.get("problemId");
-  const problemTitleParam = searchParams.get("problemTitle");
-  
+  const discoveryProblemId = searchParams.get("discoveryProblemId");
+  const hasDiscoveryLink = searchParams.has("discoveryProblemId");
+  const legacyLink = !hasDiscoveryLink &&
+    ["evidence", "problemId", "problemTitle", "discoveryId"].some((name) => searchParams.has(name));
+  const [discovery, setDiscovery] = useState<{ id: string; title: string; externalSourceCount: number } | null>(null);
+  const [unavailableDiscoveryId, setUnavailableDiscoveryId] = useState<string | null>(null);
+  const [processingScanId, setProcessingScanId] = useState<string | null>(null);
+  const ownedDiscovery = discovery?.id === discoveryProblemId ? discovery : null;
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -136,21 +139,28 @@ if (profileData) {
   }, [router]);
 
   useEffect(() => {
-    const marketParam = searchParams.get("market");
-    const evidenceParam = searchParams.get("evidence");
-  
-    const timer = setTimeout(() => {
-      if (marketParam) {
-        setMarket(marketParam);
+    if (!userId || !discoveryProblemId) return;
+    const controller = new AbortController();
+    const problemId = discoveryProblemId;
+
+    async function loadDiscovery() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session || controller.signal.aborted) return;
+      try {
+        const response = await fetch(`/api/scan/workflow?discoveryProblemId=${encodeURIComponent(problemId)}`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Discovery unavailable");
+        const body = await response.json();
+        if (!controller.signal.aborted) setDiscovery({ ...body, id: problemId });
+      } catch {
+        if (!controller.signal.aborted) setUnavailableDiscoveryId(problemId);
       }
-  
-      if (evidenceParam) {
-        setEvidence(evidenceParam);
-      }
-    }, 0);
-  
-    return () => clearTimeout(timer);
-  }, [searchParams]);
+    }
+    void loadDiscovery();
+    return () => controller.abort();
+  }, [discoveryProblemId, userId]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -214,12 +224,6 @@ if (profileData) {
     cleanAudience: string;
     cleanRegion: string;
   }) {
-    const legacyContext = normalizeScanManualLegacyContext({
-      sourceProblemTitle: problemTitleParam || undefined,
-      sourceProblemId: problemIdParam || undefined,
-      sourceDiscoveryId: discoveryIdParam || undefined,
-    });
-
     const intent = normalizeScanManualIntent({
       market: cleanMarket,
       audience: cleanAudience,
@@ -228,7 +232,7 @@ if (profileData) {
 
     const formData = new FormData();
     formData.append("intent", JSON.stringify(intent));
-    if (legacyContext) formData.append("legacyContext", JSON.stringify(legacyContext));
+    if (ownedDiscovery) formData.append("discoveryProblemId", ownedDiscovery.id);
 
     if (evidence.trim()) {
       formData.append("pastedEvidence", evidence.trim());
@@ -248,29 +252,32 @@ if (profileData) {
 
     const result = await response.json().catch(() => null);
 
-    if (!response.ok) {
+    if (response.status === 202 && result?.error?.code === "scan_already_processing" && typeof result.scanId === "string") {
+      return { state: "processing" as const, scanId: result.scanId };
+    }
+    if (!response.ok || result?.success !== true || typeof result.scanId !== "string") {
       const safeCode = typeof result?.error?.code === "string" ? result.error.code : "scan_workflow_failed";
       const safeStage = typeof result?.error?.stage === "string" ? result.error.stage : "unknown";
       console.warn("Scan workflow failed", { code: safeCode, stage: safeStage, status: response.status });
       throw new ScanSubmissionError(safeCode === "scan_workflow_solution_grounding_failed" ? SOLUTION_GROUNDING_FAILURE_MESSAGE : (typeof result?.error?.message === "string" ? result.error.message : SAFE_SCAN_FAILURE_MESSAGE));
     }
 
-    return result as { success: true; scanId: string };
+    return { state: "completed" as const, scanId: result.scanId as string };
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!userId) return;
+    if (!userId || (hasDiscoveryLink && !ownedDiscovery)) return;
 
-    if (!hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
-      // Contract equivalent: !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS
+    if (!ownedDiscovery?.externalSourceCount && !hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
       setMessage("Evidence is required. Paste at least 20 useful characters or upload a supported TXT, PDF, or DOCX file before running a Scan.");
       return;
     }
 
     setLoading(true);
     setLoadingStep("checking");
+    setProcessingScanId(null);
     setMessage("");
 
     try {
@@ -291,10 +298,15 @@ if (profileData) {
       const cleanRegion = region.trim();
 
       setLoadingStep("generating");
-      await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion });
+      const result = await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion });
+      if (result.state === "processing") {
+        setProcessingScanId(result.scanId);
+        setLoading(false);
+        setLoadingStep("idle");
+        return;
+      }
       setLoadingStep("completed");
-
-      router.push("/results");
+      router.push(`/results?scanId=${result.scanId}`);
     } catch (error) {
       console.error("Scan submission failed", { code: "scan_submission_failed" });
       setMessage(error instanceof ScanSubmissionError ? error.message : SAFE_SCAN_FAILURE_MESSAGE);
@@ -366,6 +378,25 @@ if (profileData) {
           </div>
 
           <form onSubmit={handleSubmit} className="mt-10 grid gap-6">
+            {ownedDiscovery && (
+              <div className="rounded-xl border border-violet-500/30 p-4 text-sm text-violet-200">
+                <p className="font-semibold">Deep Scan for {ownedDiscovery.title}</p>
+                <p className="mt-1">Discovery interpretations and proposed solutions are AI context.</p>
+                <p>{ownedDiscovery.externalSourceCount
+                  ? `This Scan can use excerpts from ${ownedDiscovery.externalSourceCount} source groups. Add your own research if available.`
+                  : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>
+              </div>
+            )}
+            {hasDiscoveryLink && !ownedDiscovery && (
+              <p role="status" className="text-sm text-gray-300">
+                {!discoveryProblemId || unavailableDiscoveryId === discoveryProblemId
+                  ? <>This Discovery result is unavailable. <Link className="underline" href="/scan">Start a new Scan</Link></>
+                  : "Loading Discovery context…"}
+              </p>
+            )}
+            {legacyLink && (
+              <p className="text-sm text-gray-300">This older link can open the Scan form. Add original evidence to begin.</p>
+            )}
             <div>
               <label className="mb-2 block text-sm text-gray-300">
                 Market / Niche
@@ -374,7 +405,7 @@ if (profileData) {
               <input
                 type="text"
                 maxLength={120}
-                placeholder="Context: Freelance designers, fitness coaches, book authors..."
+                placeholder={ownedDiscovery?.title || "Context: Freelance designers, fitness coaches, book authors..."}
                 value={market}
                 onChange={(e) => setMarket(e.target.value)}
                 className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
@@ -415,7 +446,7 @@ if (profileData) {
 
             <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-5">
               <p className="text-sm font-semibold text-white">
-                Option 1: Paste evidence (required unless uploading a file)
+                Paste research evidence
               </p>
 
               <p className="mt-2 text-sm text-gray-500">
@@ -444,7 +475,7 @@ if (profileData) {
 
             <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.03] p-5">
               <p className="text-sm font-semibold text-white">
-                Option 2: Upload evidence file (required unless pasting evidence)
+                Upload an evidence file
               </p>
 
               <p className="mt-2 text-sm text-gray-500">
@@ -508,11 +539,17 @@ if (profileData) {
 
             <button
               type="submit"
-              disabled={loading || (!evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
+              disabled={loading || (hasDiscoveryLink && !ownedDiscovery) || (!ownedDiscovery?.externalSourceCount && !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
               className="mt-4 rounded-2xl bg-violet-600 px-6 py-4 font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {getButtonText()}
             </button>
+
+            {processingScanId && (
+              <p role="status" className="rounded-xl border border-violet-500/30 px-4 py-3 text-sm text-violet-200">
+                This Scan is already in progress. <Link className="underline" href={`/results?scanId=${processingScanId}`}>View Scan status</Link>
+              </p>
+            )}
 
             {message && (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-200">

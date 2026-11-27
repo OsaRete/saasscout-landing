@@ -8,6 +8,8 @@ export type DiscoverySource = {
   source_rank: number;
   signal_score?: number;
   category?: string | null;
+  collected_at?: string | null;
+  published_at?: string | null;
 };
 
 type SupabaseQueryResultBuilder = {

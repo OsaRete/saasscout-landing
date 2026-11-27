@@ -53,10 +53,10 @@ test("Beta stabilization supplies an inferable conflict target and server-owned 
   assert.match(route, /execution_contract_version: WEEKLY_EXECUTION_CONTRACT_VERSION/);
 });
 
-test("Deep Scan projection preserves Weekly identity and provenance without placeholder values", () => {
+test("Weekly opens Scan without putting generated research or identifiers in a URL", () => {
   const page = readFileSync("app/weekly/page.tsx", "utf8");
-  assert.match(page, /Weekly problem ID: \$\{problem\.id\}/);
-  assert.match(page, /Evidence references:/);
+  assert.match(page, /href="\/scan"/);
+  assert.doesNotMatch(page, /\/scan\?|scanEvidence|buildSourcesEvidence/);
   for (const placeholder of ["Untitled weekly pattern", "User explored market", "Validation follow-up", "Validate willingness to pay before building."]) assert.doesNotMatch(page, new RegExp(placeholder));
 });
 

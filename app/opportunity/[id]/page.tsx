@@ -38,7 +38,7 @@ type EvidenceAnalysis = {
   workflow_problems: string | null;
   willingness_to_pay_signals: string | null;
   opportunity_angles: string | null;
-  confidence_score: number | null;
+
 };
 
 
@@ -381,7 +381,7 @@ export default function OpportunityPage() {
 
                 {evidenceAnalysis && (
                   <span className="rounded-full border border-green-500/30 bg-green-500/10 px-4 py-2 text-xs font-semibold text-green-200">
-                    Evidence-backed
+                    Has a Scan analysis
                   </span>
                 )}
               </div>
@@ -389,7 +389,7 @@ export default function OpportunityPage() {
 
             <div className="rounded-3xl border border-violet-500/30 bg-violet-500/10 px-8 py-6 text-center">
               <p className="text-5xl font-bold">{opportunity.score}</p>
-              <p className="mt-1 text-sm text-gray-400">Founder Score</p>
+              <p className="mt-1 text-sm text-gray-400">Solution fit estimate</p>
             </div>
           </div>
         </section>
@@ -579,13 +579,10 @@ export default function OpportunityPage() {
 
             {evidenceAnalysis && (
               <div className="rounded-3xl border border-green-500/30 bg-green-500/10 p-7">
-                <h3 className="text-xl font-bold">Evidence Confidence</h3>
-                <p className="mt-4 text-4xl font-bold text-green-200">
-                  {evidenceAnalysis.confidence_score || 7}
-                </p>
-                <p className="mt-3 text-sm text-gray-400">
-                  Confidence in the extracted evidence signals.
-                </p>
+                <h3 className="text-xl font-bold">Scan evidence</h3>
+                <a className="mt-4 block text-sm text-green-200 underline" href={`/results?scanId=${opportunity.scan_id}&section=evidence`}>
+                  Review the source excerpts and analysis
+                </a>
               </div>
             )}
 

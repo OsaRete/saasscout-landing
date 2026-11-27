@@ -95,19 +95,6 @@ function modeLabel(mode: WeeklyRun["execution_mode"]) {
   return ({ fresh_market: "Fresh market", mixed: "Fresh + Data Moat", data_moat_fallback: "Data Moat fallback", insufficient_context: "Insufficient context" } as const)[mode || "insufficient_context"];
 }
 
-function buildSourcesEvidence(sources: WeeklySource[]) {
-  return sources
-    .slice(0, 12)
-    .map((source) => [
-      source.source_title && `Title: ${source.source_title}`,
-      source.source_url && `URL: ${source.source_url}`,
-      source.source_snippet && `Snippet: ${source.source_snippet}`,
-      source.source_type && `Type: ${source.source_type}`,
-    ].filter(Boolean).join("\n"))
-    .filter(Boolean)
-    .join("\n");
-}
-
 export default function WeeklyPage() {
   const router = useRouter();
 
@@ -378,48 +365,6 @@ export default function WeeklyPage() {
                     const solutionGap = splitByPipe(problem.why_existing_tools_fail);
                     const problemScore = getProblemScore(problem);
 
-                    const sourcesEvidence = buildSourcesEvidence(selectedSources);
-
-                    const scanEvidence = `${problem.problem_title}
-
-${problem.problem_summary || ""}
-
-Affected niches:
-${problem.affected_niches || ""}
-
-Underlying cause and novelty:
-${problem.repeated_patterns || ""}
-
-Existing solution gap:
-${problem.why_existing_tools_fail || ""}
-
-Selected opportunity direction:
-${problem.suggested_mvp || ""}
-
-Alternative opportunities:
-${problem.suggested_solutions || ""}
-
-Scores:
-Pain: ${problem.pain_score == null ? "not scored" : `${problem.pain_score}/10`}
-Revenue: ${problem.revenue_score == null ? "not scored" : `${problem.revenue_score}/10`}
-Urgency: ${problem.urgency_score == null ? "not scored" : `${problem.urgency_score}/10`}
-Trend: ${problem.trend_score == null ? "not scored" : `${problem.trend_score}/10`}
-Intelligence score: ${problemScore == null ? "Not scored" : `${problemScore}/10`}
-
-Monetization angle:
-${problem.monetization_angle || ""}
-
-Weekly problem ID: ${problem.id}
-Evidence summary:
-${problem.source_evidence || ""}
-Evidence references: ${(problem.evidence_references || []).join(", ")}
-Recommended investigation: ${problem.recommended_deep_scan || problem.recommended_validation || ""}
-Recommended validation angle: ${problem.recommended_validation || ""}
-Relevant Data Moat context: ${problem.observed_evidence || problem.repeated_patterns || ""}
-
-External sources:
-${sourcesEvidence}`;
-
                     return (
                       <div
                         key={problem.id}
@@ -527,19 +472,14 @@ ${sourcesEvidence}`;
 
                             <div className="mt-5 rounded-2xl border border-violet-500/20 bg-violet-500/10 p-4">
                               <p className="text-xs leading-relaxed text-violet-200/80">
-                                Send this problem into a deeper SaaSScout scan
-                                with saved external sources.
+                                Open Scan and add the original sources you want to investigate.
                               </p>
 
                               <Link
-                                href={`/scan?market=${encodeURIComponent(
-                                  niches[0] || problem.problem_title
-                                )}&evidence=${encodeURIComponent(
-                                  scanEvidence
-                                )}`}
+                                href="/scan"
                                 className="mt-4 flex w-full items-center justify-center rounded-xl bg-violet-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-violet-600/20 transition hover:bg-violet-500"
                               >
-                                Prepare Deep Scan
+                                Start a Scan
                               </Link>
                             </div>
                           </div>

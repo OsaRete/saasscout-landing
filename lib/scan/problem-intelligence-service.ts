@@ -18,14 +18,14 @@ import {
   type ScanQualityDiagnostics,
   type ScanQualityDiagnosticEvidence,
 } from "./quality-diagnostics.ts";
-import { buildAnalyzeEvidencePrompt } from "./safe-prompt-builders.ts";
+import { buildAnalyzeEvidencePrompt, type DerivedAnalysisContext } from "./safe-prompt-builders.ts";
 import {
   calibrateAnalyzeEvidenceConfidence,
   type ScanCalibratedScore,
 } from "./score-calibration.ts";
 
 export const PROBLEM_INTELLIGENCE_PROMPT_VERSION =
-  "scan-analyze-evidence@1" as const;
+  "scan-analyze-evidence@2" as const;
 
 export const SCAN_MODEL_ID = "openai/gpt-4.1-mini" as const;
 
@@ -57,6 +57,7 @@ export type ProblemIntelligenceServiceInput = Readonly<{
   intent: TrustedUserIntent;
   evidence: readonly EvidenceEnvelopeInput[];
   allowedEvidenceIds: readonly string[];
+  derivedAnalysis?: DerivedAnalysisContext;
   model?: string;
   client?: ChatClient;
   now?: () => number;
@@ -131,6 +132,7 @@ export async function generateProblemIntelligenceModelOutput(
           content: buildAnalyzeEvidencePrompt({
             intent: input.intent,
             evidence: [...input.evidence],
+            derivedAnalysis: input.derivedAnalysis,
           }),
         },
       ],

@@ -155,7 +155,9 @@ test("workflow integration keeps prompts, public response, and persistence free 
   const snapshotInputCall = source.match(/const discoverySnapshotInput = buildDiscoverOpportunitiesSnapshotInput\(\{[\s\S]*?\}\);/)?.[0] ?? "";
   const returnBlock = source.slice(source.indexOf("return {\n    success: true"));
 
-  assert.match(source, /await retrievalPromise;\n\n  const analysis = await analyzeSignals/);
+  assert.ok(analysisCall && snapshotInputCall);
+  assert.match(source, /await retrievalPromise;[\s\S]+const analysis = await analyzeSignals/);
+  assert.doesNotMatch(source, /(?:const|let) .*?= await retrievalPromise/);
   assert.doesNotMatch(analysisCall, /retrieval|historicalContext|SnapshotRetrieval/i);
   assert.doesNotMatch(snapshotInputCall, /retrieval|historicalContext|SnapshotRetrieval/i);
   assert.doesNotMatch(returnBlock, /retrieval|historicalContext|SnapshotRetrieval/i);

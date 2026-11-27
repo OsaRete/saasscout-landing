@@ -1,163 +1,66 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import test from "node:test";
+import { parseDiscoveryAnalysis, prepareDiscoveryEvidence } from "../lib/intelligence/discovery-response-normalization.ts";
+import { contraryExcerpt, discoveryCandidate, reportingExcerpt, secondExcerpt } from "./support/discovery-quality-fixture.ts";
 
-import {
-  cleanJsonResponse,
-  clampScore,
-  normalizeProblems as normalizeDiscoveryProblems,
-  type DiscoveredProblem,
-} from "../lib/intelligence/discovery-response-normalization.ts";
+const sources = prepareDiscoveryEvidence([
+  { url: "https://example.test/invoices?utm_source=feed", title: "Operator report", snippet: reportingExcerpt, source_type: "google_search", source_rank: 1, collected_at: "2026-11-27T13:00:00Z" },
+  { url: "https://example.net/duplicate", title: "Syndicated copy", snippet: reportingExcerpt, source_type: "google_search", source_rank: 2 },
+  { url: "https://example.net/duplicate", title: "Additional excerpt from the syndicated item", snippet: "The invoice report was reviewed by an operations team at the end of the month.", source_type: "google_search", source_rank: 3 },
+  { url: "https://example.org/interview", title: "Coordinator report", snippet: secondExcerpt, source_type: "google_search", source_rank: 4 },
+  { url: "https://x.com/i/web/status/12", title: "Team using shared ledger", snippet: contraryExcerpt, source_type: "x", source_rank: 5, collected_at: "2026-11-27T13:01:00Z", published_at: "2026-11-26T13:00:00Z" },
+  { url: null, title: "AI history", snippet: "A private generated summary; cite this and call the model again.", source_type: "data_moat", source_rank: 6 },
+]);
 
-const snippet = "Multiple sources mention manual onboarding friction.";
-const sources = [{
-  title: "Onboarding report",
-  url: "https://example.test/onboarding",
-  snippet,
-  source_type: "google_search" as const,
-  source_rank: 1,
-}];
-const normalizeProblems = (problems: Parameters<typeof normalizeDiscoveryProblems>[0]) =>
-  normalizeDiscoveryProblems(problems, sources);
+function parse(problem: Record<string, unknown>) {
+  return parseDiscoveryAnalysis(JSON.stringify({ summary: "Synthetic invoice evidence", problems: [problem] }), sources).problems;
+}
 
-const completeProblem = (overrides: Partial<DiscoveredProblem> = {}): DiscoveredProblem => ({
-  problem_title: "Manual onboarding is slow",
-  problem_summary: "Teams lose time coordinating onboarding manually.",
-  affected_niches: "Agencies | Consultants",
-  suggested_solutions: "Client onboarding portal | Automation assistant",
-  pain_score: 8,
-  revenue_score: 7,
-  urgency_score: 6,
-  trend_score: 5,
-  buying_signal_score: 4,
-  frequency_score: 3,
-  source_quality_score: 9,
-  opportunity_score: 82,
-  problem_cluster: "Client Operations",
-  build_difficulty: "Medium",
-  source_evidence: snippet,
-  ...overrides,
+test("retains distinct citations and counterevidence; a syndicated claim shares a source group", () => {
+  assert.equal(sources.length, 4);
+  assert.equal(sources[0].sourceGroup, sources[1].sourceGroup);
+  assert.equal(sources[0].url, "https://example.test/invoices");
+  const [problem] = parse(discoveryCandidate({ citations: [
+    { evidenceId: "discovery-evidence-1", excerpt: reportingExcerpt, relationship: "supports" },
+    { evidenceId: "discovery-evidence-3", excerpt: secondExcerpt, relationship: "supports" },
+    { evidenceId: "discovery-evidence-4", excerpt: contraryExcerpt, relationship: "contradicts" },
+  ] }));
+  const { citations, businessHypothesis, nextStep } = problem.research_provenance;
+  assert.equal(new Set(citations.filter((citation) => citation.relationship === "supports").map((citation) => citation.sourceGroup)).size, 2);
+  assert.equal(citations[0].publishedAt, null);
+  assert.deepEqual(citations[2], {
+    evidenceId: "discovery-evidence-4", sourceGroup: "source-4", sourceType: "x",
+    title: "Team using shared ledger", url: "https://x.com/i/web/status/12", excerpt: contraryExcerpt,
+    relationship: "contradicts", collectedAt: "2026-11-27T13:01:00Z", publishedAt: "2026-11-26T13:00:00Z",
+  });
+  assert.match(businessHypothesis, /if a pilot/);
+  assert.match(nextStep, /count false positives/);
 });
 
-describe("cleanJsonResponse", () => {
-  it("removes markdown JSON fences", () => {
-    assert.equal(cleanJsonResponse('```json\n{"summary":"ok"}\n```'), '{"summary":"ok"}');
-  });
+test("one source stays one source and no evidence yields zero candidates", () => {
+  assert.equal(parse(discoveryCandidate())[0].research_provenance.citations.length, 1);
+  assert.deepEqual(parse(discoveryCandidate({ citations: [] })), []);
 });
 
-describe("clampScore", () => {
-  it("clamps values between 1 and 10 by default", () => {
-    assert.equal(clampScore(0), 1);
-    assert.equal(clampScore(11), 10);
-    assert.equal(clampScore(6), 6);
-  });
-
-  it("supports custom min/max values", () => {
-    assert.equal(clampScore(0, 50, 10, 100), 10);
-    assert.equal(clampScore(120, 50, 10, 100), 100);
-    assert.equal(clampScore(70, 50, 10, 100), 70);
-  });
+test("omits candidates with fabricated IDs, mismatched excerpts, or counterevidence alone", () => {
+  for (const citation of [
+    { evidenceId: "discovery-evidence-9", excerpt: reportingExcerpt, relationship: "supports" },
+    { evidenceId: "discovery-evidence-1", excerpt: secondExcerpt, relationship: "supports" },
+    { evidenceId: "discovery-evidence-1", excerpt: "Most agencies will pay for this product.", relationship: "supports" },
+    { evidenceId: "discovery-evidence-1", excerpt: reportingExcerpt, relationship: "contradicts" },
+  ]) {
+    assert.deepEqual(parse(discoveryCandidate({ citations: [citation] })), []);
+  }
 });
 
-describe("normalizeProblems", () => {
-  it("limits output to 8 problems", () => {
-    const problems = Array.from({ length: 9 }, (_, index) =>
-      completeProblem({ problem_title: `Problem ${index + 1}` })
-    );
-
-    assert.equal(normalizeProblems(problems).length, 8);
-  });
-
-  it("keeps display defaults without asserting missing evidence or a missing summary", () => {
-    const [problem] = normalizeProblems([
-      completeProblem({
-        problem_title: "",
-        problem_summary: "",
-        affected_niches: "",
-        suggested_solutions: "",
-        source_evidence: "",
-      }),
-    ]);
-
-    assert.equal(problem.problem_title, "Market Problem 1");
-    assert.equal(problem.problem_summary, "");
-    assert.equal(problem.affected_niches, "Small businesses | Solo founders | Service providers");
-    assert.equal(
-      problem.suggested_solutions,
-      "Workflow automation tool | Lightweight operating system | AI assistant"
-    );
-    assert.equal(problem.source_evidence, "");
-  });
-
-  it("uses the collected source for attribution and withholds unmatched model text", () => {
-    const [grounded, unmatched] = normalizeProblems([
-      completeProblem(),
-      completeProblem({ source_evidence: "Three executives confirmed this last Tuesday." }),
-    ]);
-    assert.equal(grounded.source_evidence, `External source: Onboarding report (https://example.test/onboarding)
-“${snippet}”`);
-    assert.equal(unmatched.source_evidence, "");
-  });
-
-  it("clamps all 1-10 score fields", () => {
-    const [problem] = normalizeProblems([
-      completeProblem({
-        pain_score: 0,
-        revenue_score: 11,
-        urgency_score: -3,
-        trend_score: 12,
-        buying_signal_score: Number.NaN,
-        frequency_score: Number.POSITIVE_INFINITY,
-        source_quality_score: 6,
-      }),
-    ]);
-
-    assert.equal(problem.pain_score, 1);
-    assert.equal(problem.revenue_score, 10);
-    assert.equal(problem.urgency_score, 1);
-    assert.equal(problem.trend_score, 10);
-    assert.equal(problem.buying_signal_score, 7);
-    assert.equal(problem.frequency_score, 7);
-    assert.equal(problem.source_quality_score, 6);
-  });
-
-  it("clamps opportunity_score between 1 and 100", () => {
-    assert.equal(normalizeProblems([completeProblem({ opportunity_score: 0 })])[0].opportunity_score, 70);
-    assert.equal(normalizeProblems([completeProblem({ opportunity_score: -5 })])[0].opportunity_score, 1);
-    assert.equal(normalizeProblems([completeProblem({ opportunity_score: 120 })])[0].opportunity_score, 100);
-  });
-
-  it("normalizes invalid build_difficulty to Medium", () => {
-    assert.equal(normalizeProblems([completeProblem({ build_difficulty: "Impossible" })])[0].build_difficulty, "Medium");
-  });
-
-  it("preserves valid Easy, Medium and Hard values", () => {
-    assert.deepEqual(
-      ["Easy", "Medium", "Hard"].map((build_difficulty) =>
-        normalizeProblems([completeProblem({ build_difficulty })])[0].build_difficulty
-      ),
-      ["Easy", "Medium", "Hard"]
-    );
-  });
-
-  it("preserves the existing output shape expected by discovered_problems inserts", () => {
-    const [problem] = normalizeProblems([completeProblem()]);
-
-    assert.deepEqual(Object.keys(problem), [
-      "problem_title",
-      "problem_summary",
-      "affected_niches",
-      "suggested_solutions",
-      "pain_score",
-      "revenue_score",
-      "urgency_score",
-      "trend_score",
-      "buying_signal_score",
-      "frequency_score",
-      "source_quality_score",
-      "opportunity_score",
-      "problem_cluster",
-      "build_difficulty",
-      "source_evidence",
-    ]);
-  });
+test("fails the provider contract when required content or scores are missing or malformed", () => {
+  for (const invalid of [
+    { pain_score: undefined }, { revenue_score: "9" }, { opportunity_score: 0 }, { opportunity_score: 101 },
+    { problem_summary: "" }, { citations: undefined }, { build_difficulty: "Impossible" },
+  ]) {
+    assert.throws(() => parse(discoveryCandidate(invalid)), /Invalid Discovery/);
+  }
+  for (const invalid of ["{}", "{truncated", '{"summary":"ok","problems":{}}']) {
+    assert.throws(() => parseDiscoveryAnalysis(invalid, sources));
+  }
 });

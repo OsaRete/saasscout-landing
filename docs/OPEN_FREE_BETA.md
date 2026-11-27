@@ -297,3 +297,109 @@ independently verified database. The BETA-02 migration gives application
 `service_role` read-only access to this table. Browser roles have no grant.
 Verify the updated state before switching traffic or changing any separate
 spending, scheduling, or sharing controls.
+
+## BETA-03 Scan and Discovery evidence
+
+Discovery publishes a candidate only when it has a supporting external citation.
+The server matches the ID and verbatim excerpt against the snippets supplied to
+the model. It groups repeated URLs and copied text for coverage, and preserves
+separate excerpts when they report different experiences. Citation relevance and
+the relationship to a claim still require review. Existing history without
+structured provenance shows the original note with unknown attribution.
+
+Discovery labels its proposals as hypotheses and shows alternative workflows,
+unknowns, and a next test. An empty search or a response with no supportable
+candidate gives an insufficient-evidence result. A total retrieval failure
+reports a research failure. A report with one supporting source group or a cited
+contradiction hides numerical prioritization. Where shown, the score is a model
+estimate. Scan uses its existing evidence-support heuristic and distinguishes
+AI inference from source-linked analysis.
+
+Deep Scan links use a Discovery problem ID. Every read and submission verifies
+the founder and the parent Discovery run on the server. Only attributed,
+original snippets can enter the Scan evidence envelope from Discovery. Summaries
+and solution proposals enter the derived context. A historical Discovery without
+structured excerpts requires original evidence from the founder. Older
+query-string research links leave the evidence field empty. Weekly's Scan link
+opens the manual form while a dedicated Weekly handoff remains for BETA-05.
+
+The migration adds nullable research JSON to `discovered_problems` and
+`evidence_analysis`. The old text and numeric columns cannot represent multiple
+citations, claim references, separate retrieval and publication times, or
+versioned grounding. Existing owner and admission RLS controls cover both
+columns. Scan stores the same bounded evidence text used in the prompts for
+citation review, up to 6,000 characters per source. The result indicates
+partial source text. Scan also stores the originating Discovery IDs
+when present, the validated claim map, and workflow metadata. It does not store
+another copy of the uploaded file. Publication dates are unknown when a
+provider did not report them. Historical rows keep their IDs and nullable
+provenance. Advanced shared persistence and promotion remain deferred.
+
+### Local acceptance
+
+Use independent, unlinked Supabase fixtures. The browser runner expects project
+`beta03-fresh` on ports 56921 and 56922, with all migrations applied. An upgrade
+fixture starts with the 55 migrations through BETA-02 on its own ports. Insert
+synthetic history, save a row comparison, then run
+`supabase migration up --local --workdir "$fixture"` after verifying its
+Docker labels, workdir, and loopback database port. Compare the old rows and
+IDs, and verify that their new fields are null. Apply the migration to the
+active development database only after operator approval.
+
+Run `tests/support/beta03-provenance-db.sql` through Docker `psql` on each
+verified disposable database. The script rolls back its synthetic owner and
+admission fixtures. It checks open and closed admission, cross-owner reads,
+read-only browser access, and BETA-01 quarantine.
+
+Save the output of `supabase status --workdir "$fixture" --output-format json`
+to the fresh fixture's private `status.json`. In a separate copy of the repo
+with dependencies installed and no environment files, run
+`node scripts/beta03-browser.mjs "$fixture"`. Set `BETA_ACCEPTANCE_CHROMIUM`
+when using a system Chromium executable. The runner builds the app, starts it
+on loopback port 3100, and uses transport mocks for provider traffic. Simulated
+reservations reside in the disposable ledger, and the runner closes admission
+and disables dispatch in the fixture when it exits.
+
+Test the retired `POST /api/scan/acceptance` route with the Scan workflow flag
+off and on under the fixture spending policy. It returns HTTP 410 and cannot
+reserve slots or create Scan rows. The canonical route checks usable evidence
+before admission. Before BETA-06 integration, enable
+`SCAN_SERVER_WORKFLOW_ENABLED=true` only in a migrated disposable app and
+verify a normal Free account with mocked providers. Keep the artifact shadow
+disabled. BETA-07 must verify the hosted migration and configuration before
+starting an approved Scan rollout with bounded spending.
+
+- In the mocked browser, run Discovery, review the source links and conflicting
+  excerpt, reload history, and open Deep Scan. Confirm the URL contains only the
+  ID and the results show original excerpts separately from AI interpretations.
+- In the fixture, submit a manual Scan, view its processing state, resubmit and
+  reopen the same result. Open an opportunity and save it. Check a second
+  Free user cannot retrieve the first user's handoff, excerpts, or history.
+- On the active local app at `http://localhost:3000`, safe checks include
+  signing in, reopening existing history and saved ideas, and verifying that
+  legacy Scan links leave evidence blank. Use the mocked fixture for generation.
+
+### BETA-07 live quality review
+
+Use OpenRouter `openai/gpt-4.1-mini` after operator approval. Run three Scan
+cases and three Discovery cases with synthetic research. Include a well
+supported workflow problem, a sparse or empty collection, and a conflict with
+syndicated copies. Feed Discovery deterministic snippets through the search
+fixture and keep X disabled during the model comparison. Budget up to six
+Scan model requests and at most six Discovery model requests for each prompt
+version, including bounded replacement. Comparing both versions has a hard cap
+of 24 model requests. Use no paid search requests for the model comparison. Use provider
+token usage and the approved current input and output prices to estimate and
+reconcile model cost. Set a cost ceiling before dispatch. Run hosted search
+and billing checks as separate acceptance steps.
+
+For every result, a reviewer must trace each material observation to the input,
+check that alternative explanations and contradictions survive, and verify that
+duplicates do not increase evidence coverage. Demand, pricing, growth and
+market size stay unknown unless supported. Require a segment-specific
+description, a hypothesis that differs from the current workflow, and a next
+test with an observable outcome. Sparse or contradictory inputs must support an
+inconclusive outcome when appropriate. Fail the run for an invented quote,
+unsupported factual market claim, private-context leak, or request-budget
+overrun. Compare before and after outputs with the same fixtures and retain
+the reviewer notes. Mocked cases establish the contract behavior only.

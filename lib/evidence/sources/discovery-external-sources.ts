@@ -150,7 +150,7 @@ async function searchSerpApi(query: string, resultsPerQuery: number) {
   const data = await response.json();
 
   if (!response.ok || data.error) {
-    throw new Error(data.error || "SerpApi request failed.");
+    throw new Error("SerpApi request failed.");
   }
 
   const results: unknown = data.organic_results ?? [];
@@ -197,18 +197,23 @@ export async function collectExternalSources(sourcesLimit: number) {
   const resultsPerQuery = Math.min(10, Math.max(2, Math.ceil(sourcesLimit / DISCOVERY_QUERIES.length)));
   const sources: Source[] = [];
   let completedSearches = 0;
+  let searchFailed = false;
+  let searchBudgetError: ProviderBudgetError | undefined;
 
   for (const query of DISCOVERY_QUERIES) {
     let results: SerpApiOrganicResult[];
     try {
       // Wait for the guarded fetch to finish before claiming another dispatch slot.
       results = await searchSerpApi(query, resultsPerQuery);
-    } catch {
+    } catch (error) {
+      searchFailed = true;
+      if (error instanceof ProviderBudgetError) searchBudgetError = error;
       // A failed dispatch may still occupy a slot. Keep the evidence already collected.
       break;
     }
 
     completedSearches++;
+    const collectedAt = new Date().toISOString();
     for (const item of results) {
       const text = `${item.title || ""} ${item.snippet || ""}`;
 
@@ -217,6 +222,8 @@ export async function collectExternalSources(sourcesLimit: number) {
         url: item.link || null,
         snippet: item.snippet || null,
         source_type: "google_search",
+        collected_at: collectedAt,
+        published_at: null,
         source_rank: item.position || sources.length + 1,
         signal_score: 0,
         category: classifySourceCategory(text),
@@ -228,12 +235,14 @@ export async function collectExternalSources(sourcesLimit: number) {
   let xSearchFailed = false;
   const xResults = await searchXSignals().catch((error: unknown) => {
     xSearchFailed = true;
+    if (error instanceof ProviderBudgetError) searchBudgetError ??= error;
     if (!(error instanceof ProviderBudgetError)) {
       console.error("Discovery X search failed.");
     }
     return [];
   });
 
+  const xCollectedAt = new Date().toISOString();
   xResults.forEach((item, index) => {
     const text = item.tweet.text || "";
 
@@ -242,6 +251,10 @@ export async function collectExternalSources(sourcesLimit: number) {
       url: item.tweet.id ? `https://x.com/i/web/status/${item.tweet.id}` : null,
       snippet: text || null,
       source_type: "x",
+      collected_at: xCollectedAt,
+      published_at: item.tweet.created_at && Number.isFinite(Date.parse(item.tweet.created_at))
+        ? new Date(item.tweet.created_at).toISOString()
+        : null,
       source_rank: index + 1,
       signal_score: item.signal_score,
       category: classifySourceCategory(text),
@@ -251,12 +264,22 @@ export async function collectExternalSources(sourcesLimit: number) {
   const unique = new Map<string, Source>();
 
   for (const source of sources) {
-    const key = source.url || source.title;
+    const key = JSON.stringify([source.url, source.snippet]);
     if (!unique.has(key)) unique.set(key, source);
   }
 
+  const firstPerUrl = new Map<string, Source>();
+  const additionalExcerpts: Source[] = [];
+  for (const source of unique.values()) {
+    const key = source.url || source.title;
+    if (firstPerUrl.has(key)) additionalExcerpts.push(source);
+    else firstPerUrl.set(key, source);
+  }
+
   return {
-    sources: Array.from(unique.values()).slice(0, sourcesLimit),
+    sources: [...firstPerUrl.values(), ...additionalExcerpts].slice(0, sourcesLimit),
+    allSearchesFailed: searchFailed && completedSearches === 0 && (!process.env.X_BEARER_TOKEN || xSearchFailed),
+    searchBudgetError,
     limitedSearchCoverage: completedSearches < DISCOVERY_QUERIES.length || xSearchFailed,
   };
 }
