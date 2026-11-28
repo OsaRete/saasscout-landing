@@ -34,6 +34,7 @@ const operations: Record<string, Record<string, string>> = {
   "landing-pages/[versionId]/save": { POST: "landing.save" },
   "landing-pages/[versionId]/publish": { POST: "landing.publish" },
   "landing-pages/[versionId]/unpublish": { POST: "landing.unpublish" },
+  sources: { GET: "subject.source" },
   subjects: { GET: "subject.list", POST: "subject.create" },
   "subjects/[id]": { GET: "subject.read", POST: "subject.link" },
   "subjects/[id]/hypotheses": { POST: "hypothesis.create" },
@@ -45,9 +46,10 @@ const operations: Record<string, Record<string, string>> = {
   classifications: { POST: "classification.create" },
   "interview-plans": { POST: "interview.plan" },
   interviews: { POST: "interview.create" },
-  "interviews/[id]": { POST: "interview.update" },
+  "interviews/[id]": { GET: "interview.notes", POST: "interview.update" },
   "interview-observations": { POST: "interview.observation" },
   "survey-plans": { POST: "survey.plan" },
+  "survey-plans/[id]/results": { GET: "survey.results" },
   "survey-publications": { POST: "survey.publish" },
   "survey-publications/[id]/revoke": { POST: "survey.revoke" },
   observations: { POST: "observation.generic" },
@@ -60,6 +62,7 @@ const core = new Set([
   "subject.create",
   "subject.read",
   "subject.link",
+  "subject.source",
   "hypothesis.create",
   "hypothesis.version",
   "experiment.create",
@@ -72,6 +75,7 @@ const interview = new Set([
   "interview.plan",
   "interview.create",
   "interview.update",
+  "interview.notes",
   "interview.observation",
 ]);
 function expected(op: string | undefined, mode: string, pub: string) {
@@ -80,7 +84,7 @@ function expected(op: string | undefined, mode: string, pub: string) {
     surveys = mode === "SURVEYS" || mode === "INTERVIEWS_AND_SURVEYS";
   if (core.has(op)) return interviews || surveys;
   if (interview.has(op)) return interviews;
-  if (op === "survey.plan" || op === "survey.revoke") return surveys;
+  if (op === "survey.plan" || op === "survey.results" || op === "survey.revoke") return surveys;
   if (["survey.publish", "survey.resolve", "survey.submit"].includes(op))
     return surveys && pub === "ENABLED";
   return false;
@@ -255,8 +259,8 @@ for (const current of [
       }
   }
 test("route inventory is explicit and complete", () => {
-  assert.equal(routes.length, 53);
-  assert.equal(Object.keys(operations).length, 40);
+  assert.equal(routes.length, 55);
+  assert.equal(Object.keys(operations).length, 42);
 });
 test("persisted unknown families and cross-capability families deny", () => {
   for (const current of [
@@ -401,6 +405,7 @@ test("direct-entry Validation is independent of Discovery, Scan and AI", async (
   let submit!: (event: { preventDefault(): void }) => Promise<void>;
   const requests: Array<{ path: string; init: RequestInit }> = [];
   const destinations: string[] = [];
+  let stateIndex = 0;
   const jsx = (type: unknown, props: { onSubmit?: typeof submit }) => {
     if (type === "form" && props.onSubmit) submit = props.onSubmit;
     return null;
@@ -409,7 +414,14 @@ test("direct-entry Validation is independent of Discovery, Scan and AI", async (
     "app/validation/new/page.tsx",
     (specifier) => {
       if (specifier === "react")
-        return { useState: (initial: unknown) => [initial, () => {}] };
+        return {
+          useEffect: (setup: () => void) => setup(),
+          useState(initial: unknown) {
+            stateIndex++;
+            const draft = stateIndex === 2 ? "Independent idea" : stateIndex === 3 ? "Own context" : initial;
+            return [draft, () => {}];
+          },
+        };
       if (specifier === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (specifier === "next/navigation")
         return {
@@ -418,8 +430,8 @@ test("direct-entry Validation is independent of Discovery, Scan and AI", async (
           }),
           useSearchParams: () =>
             new URLSearchParams({
-              label: "Independent idea",
-              description: "Own context",
+              label: "Ignore legacy private query text",
+              description: "Ignore the query description as well",
             }),
         };
       if (specifier === "@/components/validation/release-capabilities")

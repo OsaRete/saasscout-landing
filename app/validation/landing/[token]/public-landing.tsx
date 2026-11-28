@@ -1,4 +1,5 @@
 "use client";
+import { ParticipantPrivacyLink } from "@/components/validation/participant-privacy-link";
 import { useEffect, useRef, useState } from "react";
 import { LandingPreview } from "@/components/validation/landing-preview";
 import type { LandingPublicContent } from "@/lib/validation/landing-pages";
@@ -137,7 +138,7 @@ export default function PublicLanding({ token }: { token: string }) {
           cookie measures browser visits and signups for this page. Your email
           is shared only with the page creator for the stated purpose. Contact
           the creator through the channel where they shared this link to request
-          removal.
+          removal. <ParticipantPrivacyLink />
         </p>
       </div>
     </main>

@@ -152,6 +152,11 @@ test("interview transition feedback is isolated to its session",()=>{
   assert.match(move,/await onChange\(\);[\s\S]+setSessionFeedback/);assert.match(move,/catch \(cause\)[\s\S]+setSessionFeedback/);assert.match(move,/\[session\.id\]/);assert.doesNotMatch(move,/setPlanFeedback|setParticipantFeedback|setInterviewFeedback/);
 });
 
-test("responsive evidence region stays in flow and never conditionally hides or duplicates",()=>{
-  assert.doesNotMatch(page,/xl:grid-cols-\[minmax\(0,1\.35fr\)_minmax\(300px,\.65fr\)\]/);const aside=page.slice(page.indexOf('<aside\n          aria-label="Authoritative validation evidence"'),page.indexOf("</aside>"));assert.match(aside,/Evidence/);assert.match(aside,/Classifications/);assert.match(aside,/md:grid-cols-2/);assert.doesNotMatch(aside,/\bhidden\b|useMediaQuery|window\.innerWidth/);assert.equal((page.match(/aria-label="Authoritative validation evidence"/g)??[]).length,1);
+test("responsive evidence history stays with its own interview without viewport branching", () => {
+  assert.doesNotMatch(page, /xl:grid-cols-\[minmax\(0,1\.35fr\)_minmax\(300px,\.65fr\)\]/);
+  assert.match(workspace, /sessions.map\(\(session\)/);
+  assert.match(workspace, /observationsBySession.get\(session.id\)/);
+  assert.match(workspace, /classificationsByObservation.get\(observation.id\)/);
+  assert.match(workspace, /whitespace-pre-wrap break-words/);
+  assert.doesNotMatch(workspace, /useMediaQuery|window\.innerWidth/);
 });

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Button,
@@ -39,16 +39,35 @@ export default function NewValidation() {
   const [mode, setMode] = useState<"user" | "source">(
     sourceSeeded ? "source" : "user",
   );
-  const [label, setLabel] = useState(query.get("label") || "");
-  const [description, setDescription] = useState(
-    query.get("description") || "",
-  );
+  const [draftLabel, setLabel] = useState<string | undefined>();
+  const [draftDescription, setDescription] = useState<string | undefined>();
+  const [sourceContext, setSourceContext] = useState<{ label: string; description: string }>();
+  const [sourceError, setSourceError] = useState("");
   const [origin, setOrigin] = useState<(typeof origins)[number]>(
     sourceSeeded ? (seeded as (typeof origins)[number]) : "saved_idea",
   );
   const [sourceId, setSourceId] = useState(query.get("sourceId") || "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const seededId = query.get("sourceId");
+  const useSeed = mode === "source" && origin === seeded && sourceId === seededId;
+  const label = draftLabel ?? (useSeed ? sourceContext?.label : undefined) ?? "";
+  const description = draftDescription ?? (useSeed ? sourceContext?.description : undefined) ?? "";
+
+  useEffect(() => {
+    if (!sourceSeeded || !seeded || !seededId) return;
+    const controller = new AbortController();
+    const parameters = new URLSearchParams({ type: seeded, id: seededId });
+    validationRequest<{ label: string; description: string }>(
+      `/api/validation/sources?${parameters}`, { signal: controller.signal },
+    ).then((context) => {
+      if (!controller.signal.aborted) setSourceContext(context);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSourceError("The source could not be loaded. Check that it belongs to your account.");
+    });
+    return () => controller.abort();
+  }, [sourceSeeded, seeded, seededId]);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -176,7 +195,7 @@ export default function NewValidation() {
               </Field>
               <Field
                 label="Owned source reference"
-                helper="This reference must belong to your account. Open an opportunity report and choose “Validate this opportunity” to fill it automatically."
+                helper="Use a saved idea, opportunity, Scan, or Discovery result that belongs to your account."
               >
                 <TextInput
                   required
@@ -187,12 +206,12 @@ export default function NewValidation() {
               </Field>
             </>
           )}
-          {error && (
+          {(error || (useSeed && sourceError)) && (
             <p
               role="alert"
               className="rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-sm text-rose-200"
             >
-              {error}
+              {error || sourceError}
             </p>
           )}
           <div>

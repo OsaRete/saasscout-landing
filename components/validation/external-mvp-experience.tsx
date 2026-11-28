@@ -1,6 +1,8 @@
 "use client";
+import { ParticipantReceipt } from "./participant-receipt";
 import { useState } from "react";
 import { usePublicSubmission } from "./use-public-submission";
+import { ParticipantPrivacyLink } from "./participant-privacy-link";
 import {
   Button,
   Field,
@@ -36,7 +38,8 @@ export function ExternalMvpExperience({
     stopped,
     waiting,
     error,
-  } = usePublicSubmission();
+    receipt,
+  } = usePublicSubmission("external_mvp", token);
   let url = "";
   try {
     url = externalMvpUrl(content.url);
@@ -44,8 +47,8 @@ export function ExternalMvpExperience({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!token || !consent) return;
-    await send(`/api/public/validation/external-mvp/${token}/submit`, () => ({
-      requestId: crypto.randomUUID(),
+    await send(`/api/public/validation/external-mvp/${token}/submit`, (requestId) => ({
+      requestId,
       outcome,
       answers,
       email,
@@ -64,6 +67,7 @@ export function ExternalMvpExperience({
         <p className="mt-3 text-slate-300">
           Your response was saved privately for the creator.
         </p>
+        {receipt && <ParticipantReceipt code={receipt} />}
       </section>
     );
   return (
@@ -101,7 +105,7 @@ export function ExternalMvpExperience({
         <p className="text-sm text-slate-400">
           You may respond without trying the MVP. These are self-reports, not
           verified usage. Do not put personal or sensitive information in
-          answers.
+          answers. {token && <ParticipantPrivacyLink />}
         </p>
         <fieldset disabled={busy || held} className="grid min-w-0 gap-4">
           <Field label="Did you complete the task? (self-reported)">

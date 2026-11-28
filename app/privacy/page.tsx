@@ -36,6 +36,22 @@ export default function PrivacyPage() {
           applicable terms and policies of those services.
         </p>
 
+        <h2 className="mt-10 text-2xl font-semibold">Participating in a Validation study</h2>
+        <p className="mt-5 text-gray-400">
+          The study creator uses your submission to evaluate their idea, prototype, or offer.
+          Your answers are available to the creator in their private study. A waitlist requires
+          an email address. An MVP or offer study may request an optional email address for
+          follow-up with separate consent. Leave names, contact details, and sensitive
+          information out of your answers.
+        </p>
+        <p className="mt-5 text-gray-400">
+          You can ask SaaSScout support to access, correct, withdraw, or remove a
+          submission. If your confirmation showed a private receipt, include it
+          only in your private request. For a waitlist, use the mailbox you
+          submitted. Support may verify that you control it and confirm which
+          study you joined. If a response cannot be matched reliably, support can
+          explain the options. Keep your answers and receipt out of public posts.
+        </p>
         <p className="mt-5 text-gray-400">
           To request deletion of your data or contact us about privacy, email us
           at: <span className="text-violet-300">cedeomartineze@gmail.com</span>

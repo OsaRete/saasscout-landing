@@ -12,7 +12,6 @@ import {
   LANDING_CONSENT,
   LANDING_TEMPLATES,
   landingContent,
-  landingInterpretation,
   type LandingContent,
 } from "@/lib/validation/landing-pages";
 import type { LandingDashboard } from "@/lib/validation/server/landing-pages";
@@ -116,15 +115,7 @@ export function LandingWorkspace({
     setDraft((d) => ({ ...d, [key]: value }));
   }
   const metrics = data?.metrics;
-  const outcome =
-    metrics && data?.page
-      ? landingInterpretation(
-          metrics.visitors,
-          metrics.convertedVisitors,
-          data.page.content.minimumVisitors,
-          data.page.content.targetRate,
-        )
-      : null;
+  const signupRate = metrics?.visitors ? (100 * metrics.convertedVisitors) / metrics.visitors : null;
   return (
     <section className="mt-6 space-y-6 border-t border-white/10 pt-6">
       <header>
@@ -358,9 +349,7 @@ export function LandingWorkspace({
                     ["Valid retained email submissions", metrics.submissions],
                     [
                       "Visitor signup rate",
-                      outcome?.rate == null
-                        ? "—"
-                        : `${outcome.rate.toFixed(1)}%`,
+                      signupRate === null ? "—" : `${signupRate.toFixed(1)}%`,
                     ],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-xl bg-white/5 p-4">
@@ -369,21 +358,11 @@ export function LandingWorkspace({
                     </div>
                   ))}
                 </dl>
-                <p className="text-sm">
-                  <strong className="capitalize">{outcome?.state}</strong> for
-                  the saved interest target of {data.page?.content.targetRate}%
-                  after {data.page?.content.minimumVisitors} browser
-                  identifiers.
-                </p>
                 <p className="mt-3 text-sm leading-6 text-slate-400">
-                  {outcome?.state === "supporting"
-                    ? "Interest meets your target. Interview signups to check their problem and test a concrete commitment."
-                    : outcome?.state === "contradicting"
-                      ? "Interest is below your target. Review audience fit and the offer; test a revised hypothesis before building."
-                      : "Collect more relevant traffic before drawing a conclusion."}{" "}
-                  This is a descriptive comparison, not statistical proof. It
-                  tests interest in this offer, not the entire hypothesis or
-                  willingness to pay.
+                  Use the retained signups to decide who to invite for a problem interview.
+                  The signup rate divides browser identifiers linked to a retained signup by the
+                  browser identifiers that recorded a visit across all published revisions.
+                  Compare interest in a revised offer using a separate study.
                 </p>
                 <p className="mt-3 text-xs leading-5 text-slate-500">
                   Counts include retained submissions across all published

@@ -1,6 +1,8 @@
 "use client";
+import { ParticipantReceipt } from "./participant-receipt";
 import { useEffect, useRef, useState } from "react";
 import { usePublicSubmission } from "./use-public-submission";
+import { ParticipantPrivacyLink } from "./participant-privacy-link";
 import {
   Button,
   Field,
@@ -36,7 +38,8 @@ export function CommercialIntentExperience({
     stopped,
     waiting,
     error,
-  } = usePublicSubmission();
+    receipt,
+  } = usePublicSubmission("commercial_intent", token);
   const viewRequest = useRef<string | null>(null);
   useEffect(() => {
     if (!token) return;
@@ -53,8 +56,8 @@ export function CommercialIntentExperience({
     if (!token || !consent) return;
     await send(
       `/api/public/validation/commercial-intent/${token}/submit`,
-      () => ({
-        requestId: crypto.randomUUID(),
+      (requestId) => ({
+        requestId,
         outcome,
         answers,
         email,
@@ -74,6 +77,7 @@ export function CommercialIntentExperience({
         <p className="mt-3 text-slate-300">
           Your response was saved privately for the creator.
         </p>
+        {receipt && <ParticipantReceipt code={receipt} />}
       </section>
     );
   return (
@@ -99,7 +103,7 @@ export function CommercialIntentExperience({
         <p className="text-sm text-slate-400">
           Choose whether you want the action described above under the stated
           conditions. You can decline. Do not put personal or sensitive
-          information in answers.
+          information in answers. {token && <ParticipantPrivacyLink />}
         </p>
         <fieldset disabled={busy || held} className="grid min-w-0 gap-4">
           <Field label="Your nonbinding response">

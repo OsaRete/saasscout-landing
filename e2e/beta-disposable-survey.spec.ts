@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test } from "@playwright/test";
+import { checkParticipantReceipt } from "./beta04-participant-support";
 
 const app = "http://127.0.0.1:3100";
 const backend = "http://127.0.0.1:56321";
-test.use({ launchOptions: { executablePath: process.env.BETA_ACCEPTANCE_CHROMIUM },
+test.use({ launchOptions: { executablePath: process.env.BETA_ACCEPTANCE_CHROMIUM,
+  args: process.env.BETA04_DISPOSABLE_BROWSER === "1"
+    ? ["--disable-background-networking", "--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=localhost;127.0.0.1"] : [],
+  },
   viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
 
 test("anonymous survey commits once after lost response, then owner revokes it", async ({ page }) => {
@@ -87,11 +91,15 @@ test("anonymous survey commits once after lost response, then owner revokes it",
     }
     await page.getByRole("checkbox", { name: "Required", exact: true }).nth(i).check();
   }
+  await page.getByLabel("Question 3 minimum (optional)").fill("0");
+  await page.getByLabel("Question 3 maximum (optional)").fill("5");
   const save = page.waitForResponse((response) => response.url().endsWith("/api/validation/survey-plans"));
   await page.getByRole("button", { name: "Save immutable plan" }).click();
   expect((await save).status()).toBe(200);
   await page.reload();
   await expect(page.getByText(title, { exact: true })).toBeVisible();
+  await page.getByText("Preview questionnaire").click();
+  await expect(page.getByText("Maximum 5")).toBeVisible();
   const publicationResponse = page.waitForResponse((response) => response.url().endsWith("/api/validation/survey-publications"));
   await page.getByRole("button", { name: "Publish public link" }).click();
   const publication = await publicationResponse;
@@ -125,7 +133,7 @@ test("anonymous survey commits once after lost response, then owner revokes it",
   expect(await submissions()).toMatchObject({ error: null, data: [] });
   await page.getByRole("textbox").nth(0).fill("Manual reporting");
   await page.getByRole("textbox").nth(1).fill("The team reconciles two spreadsheets every Friday.");
-  await page.getByRole("spinbutton").fill("2");
+  await page.getByRole("spinbutton").fill("2.5");
   await page.getByRole("radio", { name: "Weekly" }).check();
   await page.getByRole("checkbox", { name: "Spreadsheet" }).check();
   const consent = page.getByRole("checkbox", { name: "I agree to share my answers with the survey creator for this research.", exact: true });
@@ -148,6 +156,9 @@ test("anonymous survey commits once after lost response, then owner revokes it",
   expect(retryResponse.status()).toBe(200);
   expect(await retryResponse.json()).toMatchObject({ data: { accepted: true, duplicate: true } });
   await expect(page.getByText("Your research response was submitted successfully.")).toBeVisible();
+  const eraseResponse = process.env.BETA04_DISPOSABLE_BROWSER === "1"
+    ? await checkParticipantReceipt(page, published.publicPath, JSON.parse(submittedBody!).idempotencyKey)
+    : undefined;
   expect(await submissions()).toMatchObject({ error: null, data: beforeRetry.data });
   const answers = await admin.from("validation_survey_answers").select("id").eq("submission_id", beforeRetry.data![0].id);
   expect(answers.error).toBeNull();
@@ -156,5 +167,74 @@ test("anonymous survey commits once after lost response, then owner revokes it",
   await page.reload();
   await expect(page.getByRole("heading", { name: "Survey unavailable" })).toBeVisible();
   expect(await submissions()).toMatchObject({ error: null, data: beforeRetry.data });
+  if (process.env.BETA04_DISPOSABLE_BROWSER === "1") {
+    const resultUrl = (plan: string) => `${app}/api/validation/survey-plans/${plan}/results`;
+    const firstPlan = published.survey_plan_version_id as string;
+    expect((await page.request.get(resultUrl(firstPlan), { headers: other.headers })).status()).toBe(404);
+    expect((await page.request.get(resultUrl(firstPlan))).status()).toBe(401);
+    const privateV1 = await page.request.get(resultUrl(firstPlan), { headers: owner.headers });
+    expect(privateV1.status()).toBe(200);
+    expect(privateV1.headers()["cache-control"]).toContain("no-store");
+    const v1 = (await privateV1.json()).data;
+    expect(v1.submissionCount).toBe(1);
+    expect(v1.questions[1].values).toEqual(["The team reconciles two spreadsheets every Friday."]);
+    expect(v1.questions[2].numbers).toEqual({ min: 2.5, max: 2.5, mean: 2.5 });
+    expect(v1.questions[3].choices).toEqual([{ value: "Weekly", count: 1 }, { value: "Monthly", count: 0 }]);
+
+    const plan = await page.request.post(`${app}/api/validation/survey-plans`, {
+      headers: owner.headers,
+      data: {
+        experimentVersionId: experiment.version.id,
+        supersedesSurveyPlanVersionId: firstPlan,
+        title: "Revised reporting survey",
+        purpose: "Test a numeric rating separately from hours",
+        questions: [
+          { questionRef: v1.questions[2].questionRef, prompt: "How difficult was reporting?", type: "number", required: true, min: 1, max: 5 },
+          { questionRef: v1.questions[1].questionRef, prompt: "Any other detail?", type: "long_text", required: false },
+        ],
+      },
+    });
+    expect(plan.status()).toBe(200);
+    const secondPlan = (await plan.json()).data.id;
+    const publicationV2 = await page.request.post(`${app}/api/validation/survey-publications`, {
+      headers: owner.headers, data: { surveyPlanVersionId: secondPlan },
+    });
+    expect(publicationV2.status()).toBe(200);
+    const { data: publishedV2 } = await publicationV2.json();
+    const publicV2 = `${app}${publishedV2.publicPath.replace("/validation/survey/", "/api/public/surveys/")}/responses`;
+    for (const answer of [
+      { questionRef: "invalid_question", value: 3 },
+      { questionRef: v1.questions[2].questionRef, value: 6 },
+      { questionRef: v1.questions[2].questionRef, value: "3" },
+    ]) {
+      const rejection = await page.request.post(publicV2, {
+        data: { consent: true, consentNoticeVersion: "survey-participation-v1", idempotencyKey: randomUUID(), answers: [answer] },
+      });
+      expect(rejection.status()).toBe(400);
+    }
+    await page.unroute("**/api/public/surveys/*/responses");
+    await page.goto(`${app}${publishedV2.publicPath}`);
+    await page.getByRole("spinbutton").fill("4");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Submit response" }).click();
+    await expect(page.getByText("Your research response was submitted successfully.")).toBeVisible();
+
+    await page.goto(`${app}/login`);
+    await page.getByPlaceholder("Email address").fill(owner.email);
+    await page.getByPlaceholder("Password", { exact: true }).fill(owner.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(`${app}/dashboard`);
+    await page.goto(`${app}/validation/${subject.id}`);
+    await expect(page.getByText("Mean 4 · Range 4 to 4")).toBeVisible();
+    await expect(page.getByText("0 of 1 submissions answered · 1 unanswered")).toBeVisible();
+    await page.getByLabel("Questionnaire version").selectOption(firstPlan);
+    await expect(page.getByText("Mean 2.5 · Range 2.5 to 2.5")).toBeVisible();
+    await expect(page.getByText("The team reconciles two spreadsheets every Friday.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Questionnaire results" }).getByText("How difficult was reporting?")).toHaveCount(0);
+    eraseResponse!();
+    const after = await page.request.get(resultUrl(firstPlan), { headers: owner.headers });
+    expect((await after.json()).data.submissionCount).toBe(0);
+    expect((await (await page.request.get(resultUrl(secondPlan), { headers: owner.headers })).json()).data.submissionCount).toBe(1);
+  }
   expect(external).toEqual([]);
 });

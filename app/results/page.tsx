@@ -565,6 +565,12 @@ export default function ResultsPage() {
                         <p className="mt-4 max-w-3xl leading-relaxed text-gray-400">
                           Created on {formatDate(scan.created_at)}
                         </p>
+                        {scan.status === "completed" && (
+                          <Link className="mt-3 inline-block text-sm text-cyan-200 underline"
+                            href={`/validation/new?sourceType=scan&sourceId=${encodeURIComponent(scan.id)}`}>
+                            Validate a hypothesis from this scan
+                          </Link>
+                        )}
                       </div>
 
                       <div className="w-fit rounded-2xl border border-violet-500/30 bg-violet-500/10 px-6 py-4 text-center">

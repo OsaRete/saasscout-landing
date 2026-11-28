@@ -189,7 +189,9 @@ export default function DiscoverPage() {
     setDiscoveries(discoveryData || []);
     setProblems(problemsData);
     setFounderMatches(founderMatchData || []);
-    setSelectedDiscoveryId((current) => current || discoveryData?.[0]?.id || null);
+    const requestedProblem = new URLSearchParams(window.location.search).get("problemId");
+    const requestedRun = problemsData.find((problem) => problem.id === requestedProblem)?.discovery_id;
+    setSelectedDiscoveryId((current) => current || requestedRun || discoveryData?.[0]?.id || null);
     setLoadingData(false);
   }, [router]);
 
@@ -555,7 +557,7 @@ export default function DiscoverPage() {
                     const founderFitScore = Number(founderMatch?.founder_fit_score || 0);
 
                     return (
-                      <div key={problem.id} className="rounded-3xl border border-white/10 bg-[#0B1020] p-7 shadow-2xl">
+                      <div key={problem.id} id={`problem-${problem.id}`} className="rounded-3xl border border-white/10 bg-[#0B1020] p-7 shadow-2xl">
                         <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
                           <div className="flex-1">
                             <h3 className="mt-3 text-3xl font-bold">
@@ -674,6 +676,10 @@ ${sourceEvidence}` : ""}
                             >
                               Prepare Deep Scan
                             </button>
+                            <Link className="mt-3 inline-block text-sm text-cyan-200 underline"
+                              href={`/validation/new?sourceType=discover&sourceId=${encodeURIComponent(problem.id)}`}>
+                              Validate this problem
+                            </Link>
                           </div>
                         </div>
                         {research && (

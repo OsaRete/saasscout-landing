@@ -1,7 +1,7 @@
 "use client";
 import { PublicationExpiration } from "./publication-expiration";
 import { useValidationCapabilities } from "./release-capabilities";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -10,18 +10,14 @@ import {
   TextArea,
   TextInput,
 } from "@/components/ui";
-import { validationRequest } from "./api";
+import { validationErrorMessage, validationRequest } from "./api";
 import { card } from "./validation-shell";
-type Q = {
-  questionRef: string;
-  prompt: string;
-  type:
-    "single_choice" | "multiple_choice" | "short_text" | "long_text" | "number";
-  required: boolean;
-  options?: string[];
-};
+import { SURVEY_RESULT_PAGE_SIZE, type SurveyQuestionnaireResults } from "@/lib/validation/surveys";
+import type { SurveyQuestion as Q } from "@/lib/validation/types";
+
 type Plan = {
   id: string;
+  experiment_version_id: string;
   version_number: number;
   title: string;
   purpose: string;
@@ -32,12 +28,6 @@ type Pub = {
   survey_plan_version_id: string;
   state: "published" | "revoked";
   expires_at: string;
-};
-type Submission = { id: string; survey_plan_version_id: string };
-type Answer = {
-  submission_id: string;
-  question_id: string;
-  raw_answer: unknown;
 };
 type SuggestedQuestion = Q & { options: string[] };
 const isChoice = (type: Q["type"]) =>
@@ -55,28 +45,25 @@ function choiceError(question: Q): string {
 }
 export function SurveyWorkspace({
   versionId,
+  lifecycle,
   plans,
   publications,
-  submissions,
-  answers,
   onChange,
   suggestedQuestions,
   onSuggestionsDone,
 }: {
   versionId: string;
+  lifecycle: string;
   plans: Plan[];
   publications: Pub[];
-  submissions: Submission[];
-  answers: Answer[];
   onChange: () => Promise<unknown> | void;
   suggestedQuestions?: SuggestedQuestion[];
   onSuggestionsDone: () => void;
 }) {
   const capabilities = useValidationCapabilities();
-  const current = [...plans].sort(
-      (a, b) => b.version_number - a.version_number,
-    )[0],
-    publication = publications.find((p) => p.state === "published"),
+  const versions = [...plans].sort((a, b) => b.version_number - a.version_number);
+  const current = versions[0];
+  const publication = publications.find((p) => p.state === "published"),
     [editing, setEditing] = useState(!current),
     [title, setTitle] = useState(current?.title || ""),
     [purpose, setPurpose] = useState(current?.purpose || ""),
@@ -91,22 +78,15 @@ export function SurveyWorkspace({
     [questionErrors, setQuestionErrors] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     copyReset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [publicationPending, setPublicationPending] = useState(false);
+  const [publicationError, setPublicationError] = useState("");
+  const canAuthor = lifecycle !== "completed" && lifecycle !== "cancelled";
   useEffect(
     () => () => {
       if (copyReset.current) clearTimeout(copyReset.current);
     },
     [],
   );
-  const counts = useMemo(() => {
-    const map = new Map<string, Map<string, number>>();
-    for (const a of answers) {
-      const key = JSON.stringify(a.raw_answer),
-        q = map.get(a.question_id) || new Map<string, number>();
-      q.set(key, (q.get(key) || 0) + 1);
-      map.set(a.question_id, q);
-    }
-    return map;
-  }, [answers]);
   function add() {
     if (questions.length < 15) {
       setQuestionsEdited(true);
@@ -169,16 +149,25 @@ export function SurveyWorkspace({
     }
   }
   async function publish() {
-    if (!current) return;
-    const result = await validationRequest<{ publicPath: string }>(
-      "/api/validation/survey-publications",
-      {
-        method: "POST",
-        body: JSON.stringify({ surveyPlanVersionId: current.id }),
-      },
-    );
-    setLink(`${location.origin}${result.publicPath}`);
-    await onChange();
+    if (!current || publicationPending) return;
+    setPublicationError("");
+    setPublicationPending(true);
+    try {
+      const result = await validationRequest<{ publicPath: string }>(
+        "/api/validation/survey-publications",
+        {
+          method: "POST",
+          body: JSON.stringify({ surveyPlanVersionId: current.id }),
+        },
+      );
+      setLink(`${location.origin}${result.publicPath}`);
+      setCopyStatus("idle");
+      await onChange();
+    } catch (cause) {
+      setPublicationError(validationErrorMessage(cause, "Could not publish the survey."));
+    } finally {
+      setPublicationPending(false);
+    }
   }
   async function copyLink() {
     if (!link) return;
@@ -194,7 +183,10 @@ export function SurveyWorkspace({
     copyReset.current = setTimeout(() => setCopyStatus("idle"), 2500);
   }
   async function revoke() {
-    if (publication) {
+    if (!publication || publicationPending) return;
+    setPublicationError("");
+    setPublicationPending(true);
+    try {
       await validationRequest(
         `/api/validation/survey-publications/${publication.id}/revoke`,
         { method: "POST" },
@@ -202,11 +194,15 @@ export function SurveyWorkspace({
       setLink("");
       setCopyStatus("idle");
       await onChange();
+    } catch (cause) {
+      setPublicationError(validationErrorMessage(cause, "Could not revoke the link."));
+    } finally {
+      setPublicationPending(false);
     }
   }
   return (
     <div className="mt-6 space-y-5 border-t border-white/10 pt-6">
-      <div className="flex justify-between">
+      <div className="flex flex-wrap justify-between gap-3">
         <div>
           <p className="text-sm font-semibold">Survey plan</p>
           <p className="mt-1 text-xs text-slate-400">
@@ -214,13 +210,13 @@ export function SurveyWorkspace({
             immutable version.
           </p>
         </div>
-        {current && !editing && (
+        {current && !editing && canAuthor && (
           <Button variant="secondary" onClick={() => setEditing(true)}>
             Create new version
           </Button>
         )}
       </div>
-      {editing ? (
+      {editing && canAuthor ? (
         <form
           onSubmit={save}
           className="space-y-4 rounded-xl bg-white/[.035] p-4"
@@ -238,11 +234,6 @@ export function SurveyWorkspace({
                 <p role="alert" className="mt-2 text-xs text-amber-200">
                   This will replace your edited question draft. Select replace
                   to confirm.
-                </p>
-              )}
-              {!capabilities.publicSurveyParticipation && (
-                <p className="mt-2 text-sm text-slate-400">
-                  Public participation is unavailable in this release.
                 </p>
               )}
               <div className="mt-3 flex gap-2">
@@ -326,6 +317,21 @@ export function SurveyWorkspace({
                 <option value="long_text">Long text</option>
                 <option value="number">Number</option>
               </SelectInput>
+              {q.type === "number" && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(["min", "max"] as const).map((bound) => (
+                    <Field key={bound} label={`Question ${i + 1} ${bound === "min" ? "minimum" : "maximum"} (optional)`}>
+                      <TextInput type="number" step="any" value={q[bound] ?? ""}
+                        onChange={(event) => {
+                          const value = event.target.valueAsNumber;
+                          setQuestions((old) => old.map((item) =>
+                            item === q ? { ...item, [bound]: Number.isFinite(value) ? value : undefined } : item,
+                          ));
+                        }} />
+                    </Field>
+                  ))}
+                </div>
+              )}
               {q.options && (
                 <div>
                   <p className="text-sm font-medium">Options</p>
@@ -454,31 +460,48 @@ export function SurveyWorkspace({
           <div className="rounded-xl bg-white/[.035] p-4">
             <Badge>Plan V{current.version_number}</Badge>
             <p className="mt-3 font-semibold">{current.title}</p>
-            <p className="mt-1 text-sm text-slate-400">
-              {current.questions.length} questions · Responses remain linked to
-              this exact version.
-            </p>
+            <p className="mt-1 break-words text-sm text-slate-400">{current.purpose}</p>
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm font-medium">Preview questionnaire</summary>
+              <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm text-slate-300">
+                {current.questions.map((question) => (
+                  <li key={question.questionRef} className="break-words">
+                    {question.prompt} · {question.type.replaceAll("_", " ")} · {question.required ? "Required" : "Optional"}
+                    {question.options && <p className="text-xs text-slate-400">{question.options.join(" · ")}</p>}
+                    {question.min !== undefined && <p className="text-xs text-slate-400">Minimum {question.min}</p>}
+                    {question.max !== undefined && <p className="text-xs text-slate-400">Maximum {question.max}</p>}
+                  </li>
+                ))}
+              </ol>
+            </details>
           </div>
         )
       )}
       <div className={`${card} !bg-white/[.025]`}>
         <p className="font-semibold">Publication</p>
         <p className="mt-2 text-sm text-slate-400">
-          {publication ? "Published" : "Unpublished or closed"}
+          {publication ? `Issued for questionnaire V${versions.find((plan) => plan.id === publication.survey_plan_version_id)?.version_number ?? "unknown"}` : "Unpublished or closed"}
         </p>
         {publication && <PublicationExpiration expiresAt={publication.expires_at} />}
-        <div className="mt-3 flex gap-2">
-          {capabilities.publicSurveyParticipation &&
-            current &&
-            !publication && (
-              <Button onClick={publish}>Publish public link</Button>
-            )}
+        {!capabilities.publicSurveyParticipation && <p className="mt-2 text-sm text-slate-400">Public collection is disabled.</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {capabilities.publicSurveyParticipation && current?.experiment_version_id === versionId && lifecycle === "running" && (
+            <Button onClick={publish} disabled={publicationPending}>
+              {publication ? "Replace public link" : "Publish public link"}
+            </Button>
+          )}
           {publication && (
-            <Button variant="destructive" onClick={revoke}>
+            <Button variant="destructive" onClick={revoke} disabled={publicationPending}>
               Revoke link
             </Button>
           )}
         </div>
+        {publication && capabilities.publicSurveyParticipation && (
+          <p className="mt-2 text-xs text-slate-400">
+            Replacing the link closes the previous link. Its responses stay with their original questionnaire.
+          </p>
+        )}
+        {publicationError && <p role="alert" className="mt-2 text-sm text-rose-200">{publicationError}</p>}
         {link && (
           <div className="mt-3">
             <label
@@ -510,35 +533,103 @@ export function SurveyWorkspace({
           </div>
         )}
       </div>
-      <div>
-        <p className="font-semibold">Responses</p>
-        <p className="mt-1 text-3xl font-bold">{submissions.length}</p>
-        <p className="text-sm text-slate-400">
-          {submissions.length} respondents. One submission remains one
-          respondent, regardless of answer count.
-        </p>
-        <p className="mt-3 text-sm text-slate-300">
-          Responses are real human evidence and are preserved as submitted. No
-          AI interpretation is performed in this step.
-        </p>
-        {current?.questions
-          .filter((q) => q.type.includes("choice"))
-          .map((q) => (
-            <div
-              key={q.questionRef}
-              className="mt-4 rounded-xl bg-white/[.035] p-3"
-            >
-              <p className="text-sm font-medium">{q.prompt}</p>
-              {[...(counts.get(q.questionRef)?.entries() || [])].map(
-                ([value, count]) => (
-                  <p key={value} className="mt-1 text-xs text-slate-400">
-                    {value}: {count} of {submissions.length} respondents
-                  </p>
-                ),
-              )}
-            </div>
-          ))}
-      </div>
+      {current && <SurveyResults versions={versions} />}
     </div>
+  );
+}
+
+function SurveyResults({ versions }: { versions: Plan[] }) {
+  const [selectedId, setSelectedId] = useState("");
+  const plan = versions.find((version) => version.id === selectedId) ?? versions[0];
+  return (
+    <section aria-label="Questionnaire results" className="space-y-3">
+      <h4 className="font-semibold">Responses by questionnaire</h4>
+      <Field label="Questionnaire version">
+        <SelectInput value={plan.id} onChange={(event) => setSelectedId(event.target.value)}>
+          {versions.map((version) => (
+            <option key={version.id} value={version.id}>V{version.version_number} · {version.title}</option>
+          ))}
+        </SelectInput>
+      </Field>
+      <QuestionnaireResults key={plan.id} plan={plan} />
+    </section>
+  );
+}
+
+function QuestionnaireResults({ plan }: { plan: Plan }) {
+  const [offset, setOffset] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ key: string; data?: SurveyQuestionnaireResults } | null>(null);
+  const requestKey = `${offset}:${attempt}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    validationRequest<SurveyQuestionnaireResults>(
+      `/api/validation/survey-plans/${plan.id}/results?offset=${offset}`,
+      { signal: controller.signal },
+    ).then((data) => {
+      if (!controller.signal.aborted) setState({ key: requestKey, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setState({ key: requestKey });
+    });
+    return () => controller.abort();
+  }, [plan.id, offset, requestKey]);
+
+  if (state?.key !== requestKey) return <p role="status">Loading questionnaire results…</p>;
+  if (!state.data) return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="alert">Could not load questionnaire results.</p>
+      <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry results</Button>
+    </div>
+  );
+  const { submissionCount, questions } = state.data;
+  const hasNextPage = questions.some((result) => result.values.length > 0 && result.answered > offset + SURVEY_RESULT_PAGE_SIZE);
+  return (
+    <>
+      <p className="text-sm font-medium">{submissionCount} accepted {submissionCount === 1 ? "submission" : "submissions"}</p>
+      <p className="text-sm text-slate-400">
+        Participant-submitted responses. Identity and respondent uniqueness are unverified and this sample may be self-selected.
+      </p>
+      <p className="text-sm text-slate-300">
+        {submissionCount === 0
+          ? "Share the questionnaire with your target audience to collect the first responses."
+          : "Use these answers to choose a behavior or disagreement to investigate in a follow-up interview."}
+      </p>
+      {plan.questions.map((question) => {
+        const result = questions.find((item) => item.questionRef === question.questionRef);
+        if (!result) return null;
+        return (
+          <section key={question.questionRef} className="min-w-0 rounded-xl bg-white/[.035] p-3">
+            <h5 className="break-words text-sm font-medium">{question.prompt}</h5>
+            <p className="mt-1 text-xs text-slate-400">
+              {result.answered} of {submissionCount} submissions answered · {submissionCount - result.answered} unanswered
+            </p>
+            {isChoice(question.type) && (
+              <ul className="mt-2 space-y-1 text-sm text-slate-300">
+                {result.choices.map(({ value, count }) => (
+                  <li key={value} className="break-words">{value} · {count} of {result.answered} answered</li>
+                ))}
+              </ul>
+            )}
+            {result.numbers?.mean != null && (
+              <p className="mt-2 text-sm text-slate-300">
+                Mean {new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(result.numbers.mean)}
+                {" · "}Range {result.numbers.min} to {result.numbers.max}
+              </p>
+            )}
+            {result.values.length > 0 && (
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-200">
+                {result.values.map((value, i) => <li key={i} className="whitespace-pre-wrap break-words">{value}</li>)}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      {(offset > 0 || hasNextPage) && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={offset === 0} onClick={() => setOffset(offset - SURVEY_RESULT_PAGE_SIZE)}>Newer answers</Button>
+          <Button variant="secondary" disabled={!hasNextPage} onClick={() => setOffset(offset + SURVEY_RESULT_PAGE_SIZE)}>Older answers</Button>
+        </div>
+      )}
+    </>
   );
 }

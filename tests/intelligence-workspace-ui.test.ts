@@ -9,7 +9,7 @@ const rootLayout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "
 
 test("persistent workspace exposes exactly three desktop display modes", () => {
   for (const label of ["Dashboard", "New Scan", "Discover Opportunities", "Scan History", "Opportunities", "Saved Ideas", "Weekly Intelligence"]) assert.match(shell, new RegExp(label));
-  assert.match(rootLayout, /<AppShell>\{children\}<\/AppShell>/);
+  assert.match(rootLayout, /<AppShell>\s*<BetaWorkspaceAccess[^>]*>\{children\}<\/BetaWorkspaceAccess>\s*<\/AppShell>/);
   assert.match(shell, /type SidebarDisplayMode = "expanded" \| "collapsed" \| "hover"/);
   assert.deepEqual([...shell.matchAll(/value: "(expanded|collapsed|hover)"/g)].map((match) => match[1]), ["expanded", "collapsed", "hover"]);
   assert.match(shell, /data-sidebar-mode=\{sidebarMode\}/);

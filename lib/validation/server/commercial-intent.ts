@@ -11,6 +11,7 @@ import {
   publicSubmissionValidation,
   assertObject,
   rejectAuthorityFields,
+  rejectUnexpectedFields,
   text,
   ValidationServerError,
 } from "./contracts";
@@ -127,7 +128,8 @@ export class CommercialIntentService {
         requestId: string | null = null;
       if (action !== "resolve") {
         assertObject(input);
-        rejectAuthorityFields(input);
+        rejectUnexpectedFields(input, action === "view" ? ["requestId", "website"]
+          : ["requestId", "outcome", "answers", "email", "consent", "contactConsent", "website"]);
         if (
           (action === "submit" && input.consent !== true) ||
           input.website !== ""

@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/server-admin";
 import { ValidationServerError } from "./contracts";
 import { ValidationRepository } from "./repository";
 import { ValidationService } from "./service";
+import { takeValidationWriteSlot } from "./write-budget";
 import {
   validationAdmission,
   validationDisabledResponse,
@@ -21,9 +22,12 @@ export async function validationHandler(
   if (denied) return denied;
   try {
     const user = await requireUser(request);
-    const service = new ValidationService(
-      new ValidationRepository(createSupabaseAdminClient()),
-    );
+    const db = createSupabaseAdminClient();
+    if (request.method === "POST" && action !== "experiment.transition" &&
+      action !== "survey.revoke" && action !== "interview.update") {
+      await takeValidationWriteSlot(db, user.id);
+    }
+    const service = new ValidationService(new ValidationRepository(db));
     return Response.json(
       { data: await operation(service, user.id) },
       { headers: VALIDATION_PRIVATE_HEADERS },
@@ -44,7 +48,13 @@ export async function validationHandler(
     if (error instanceof ValidationServerError)
       return Response.json(
         { error: { code: error.code, message: error.message } },
-        { status: error.status, headers: VALIDATION_PRIVATE_HEADERS },
+        {
+          status: error.status,
+          headers: {
+            ...VALIDATION_PRIVATE_HEADERS,
+            ...(error.code === "rate_limited" ? { "Retry-After": "3600" } : {}),
+          },
+        },
       );
     console.error("Validation command failed", { category: "internal_error" });
     return Response.json(

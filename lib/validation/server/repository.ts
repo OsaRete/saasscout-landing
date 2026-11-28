@@ -37,40 +37,56 @@ export class ValidationRepository {
     const surveyIds=(visible.data??[]).filter(row=>row.family==="survey").map(row=>row.id);
     const interviewExperimentIds=(visible.data??[]).filter(row=>row.family==="customer_interview").map(row=>row.experiment_id);
     const empty={data:[],error:null,count:0};
-    const [links,hypotheses,versions,experiments,experimentVersions,participants,observations,interviewPlans,interviewSessions,surveyPlans,surveyPublications,surveySubmissions]=await Promise.all([
+    const [links,hypotheses,versions,experiments,experimentVersions,participants,observations,interviewPlans,interviewSessions,surveyPlans,surveyPublications]=await Promise.all([
       this.db.from("validation_subject_links").select("id,source_type,source_row_id,source_version,link_role,context_snapshot,created_at").eq("owner_id",ownerId).eq("subject_id",id),
       this.db.from("validation_hypotheses").select("id,status,created_at").eq("owner_id",ownerId).eq("subject_id",id),
       this.db.from("validation_hypothesis_versions").select("id,hypothesis_id,version_number,target_segment,problem_claim,expected_observable_behavior,commercial_assumption,support_criteria,contradiction_criteria,inconclusive_criteria,scope_included,scope_excluded,supersedes_version_id,created_at").eq("owner_id",ownerId).eq("subject_id",id).order("version_number",{ascending:false}),
       versionIds.length ? this.db.from("validation_experiments").select("id,visibility,created_at").eq("owner_id",ownerId).eq("subject_id",id).in("id",experimentIds) : Promise.resolve(empty),
       versionIds.length ? this.db.from("validation_experiment_versions").select("id,experiment_id,hypothesis_version_id,version_number,family,target_audience,collection_method,design_snapshot,screening_criteria,consent_privacy_mode,lifecycle,started_at,completed_at,cancelled_at,supersedes_version_id,created_at").eq("owner_id",ownerId).eq("subject_id",id).order("version_number",{ascending:false}).in("id",versionIds) : Promise.resolve(empty),
-      policy.privateInterviews ? this.db.from("validation_participants").select("id,experiment_id,identity_mode,pseudonymous_reference,status,created_at",{count:"exact"}).eq("owner_id",ownerId).or(interviewExperimentIds.length ? `experiment_id.is.null,experiment_id.in.(${interviewExperimentIds.join(",")})` : "experiment_id.is.null") : Promise.resolve(empty),
-      policy.privateInterviews && interviewIds.length ? this.db.from("validation_evidence_observations").select("id,experiment_version_id,participant_id,interview_session_id,origin,modality,observed_at,collected_at,question_attribution:observation_content->questionAttribution").eq("owner_id",ownerId).eq("subject_id",id).order("collected_at",{ascending:false}).in("experiment_version_id",interviewIds) : Promise.resolve(empty),
+      policy.privateInterviews ? this.db.from("validation_participants").select("id,experiment_id,identity_mode,pseudonymous_reference,status,consent_mode,consent_purpose,consent_captured_at,created_at",{count:"exact"}).eq("owner_id",ownerId).or(interviewExperimentIds.length ? `experiment_id.is.null,experiment_id.in.(${interviewExperimentIds.join(",")})` : "experiment_id.is.null") : Promise.resolve(empty),
+      policy.privateInterviews && interviewIds.length ? this.db.from("validation_evidence_observations").select("id,experiment_version_id,participant_id,interview_session_id,hypothesis_version_id,origin,modality,source_type,collected_by,observed_at,collected_at,statement_kind:observation_content->>statementKind,category:observation_content->>category,content:observation_content->>content,question_attribution:observation_content->questionAttribution").eq("owner_id",ownerId).eq("subject_id",id).order("collected_at",{ascending:false}).in("experiment_version_id",interviewIds) : Promise.resolve(empty),
       policy.privateInterviews && interviewIds.length ? this.db.from("validation_interview_plan_versions").select("id,experiment_id,experiment_version_id,version_number,questions,supersedes_plan_version_id,created_at").eq("owner_id",ownerId).order("version_number",{ascending:false}).in("experiment_version_id",interviewIds) : Promise.resolve(empty),
       policy.privateInterviews && interviewIds.length ? this.db.from("validation_interview_sessions").select("id,experiment_id,experiment_version_id,hypothesis_version_id,participant_id,interview_plan_version_id,status,participant_relevance,started_at,completed_at,cancelled_at,created_at").eq("owner_id",ownerId).order("created_at",{ascending:false}).in("experiment_version_id",interviewIds) : Promise.resolve(empty),
       policy.privateSurveys && surveyIds.length ? this.db.from("validation_survey_plan_versions").select("id,experiment_id,experiment_version_id,version_number,title,purpose,questions,supersedes_survey_plan_version_id,created_at").eq("owner_id",ownerId).eq("subject_id",id).order("version_number",{ascending:false}).in("experiment_version_id",surveyIds) : Promise.resolve(empty),
       policy.privateSurveys && surveyIds.length ? this.db.from("validation_survey_publications").select("id,experiment_id,experiment_version_id,survey_plan_version_id,state,published_at,revoked_at,expires_at").eq("owner_id",ownerId).eq("subject_id",id).order("published_at",{ascending:false}).in("experiment_version_id",surveyIds) : Promise.resolve(empty),
-      policy.privateSurveys && surveyIds.length ? this.db.from("validation_survey_submissions").select("id,experiment_id,survey_plan_version_id,publication_id,respondent_id,submitted_at").eq("owner_id",ownerId).eq("subject_id",id).order("submitted_at",{ascending:false}).limit(200).in("experiment_version_id",surveyIds) : Promise.resolve(empty),
-    ]); if([links,hypotheses,versions,experiments,experimentVersions,participants,observations,interviewPlans,interviewSessions,surveyPlans,surveyPublications,surveySubmissions].some(x=>x.error)) throw new ValidationServerError(500,"constraint_conflict","Could not read validation workspace.");
+    ]); if([links,hypotheses,versions,experiments,experimentVersions,participants,observations,interviewPlans,interviewSessions,surveyPlans,surveyPublications].some(x=>x.error)) throw new ValidationServerError(500,"constraint_conflict","Could not read validation workspace.");
     const hypothesisRows=(hypotheses.data??[]).map(h=>({...h,versions:(versions.data??[]).filter(v=>v.hypothesis_id===h.id)}));
     const experimentRows=(experiments.data??[]).map(e=>({...e,versions:(experimentVersions.data??[]).filter(v=>v.experiment_id===e.id)}));
     const observationIds=new Set((observations.data??[]).map(o=>o.id));
-    const childClassifications=observationIds.size ? await this.db.from("validation_evidence_classifications").select("id,observation_id,polarity,classification_source,authority_status,rationale,classified_at").eq("owner_id",ownerId).in("observation_id",[...observationIds]) : empty;
-    const submissionIds=(surveySubmissions.data??[]).map(row=>row.id);
-    const childAnswers=submissionIds.length ? await this.db.from("validation_survey_answers").select("id,submission_id,survey_plan_version_id,question_id,question_type,raw_answer").eq("owner_id",ownerId).in("submission_id",submissionIds).limit(3000) : empty;
-    if(childClassifications.error||childAnswers.error)throw new ValidationServerError(503,"validation_owned_lookup_failed","Validation resource is unavailable.");
-    return {subject,links:links.data??[],hypotheses:hypothesisRows,experiments:experimentRows,participant_count:participants.count??0,participants:participants.data??[],observations:observations.data??[],classifications:childClassifications.data??[],interview_plans:interviewPlans.data??[],interview_sessions:interviewSessions.data??[],survey_plans:surveyPlans.data??[],survey_publications:surveyPublications.data??[],survey_submissions:surveySubmissions.data??[],survey_answers:childAnswers.data??[]};
+    const childClassifications=observationIds.size ? await this.db.from("validation_evidence_classifications").select("id,observation_id,polarity,classification_source,authority_status,rationale,classified_at,supersedes_classification_id").eq("owner_id",ownerId).in("observation_id",[...observationIds]).order("classified_at",{ascending:false}).order("id",{ascending:true}) : empty;
+    if(childClassifications.error)throw new ValidationServerError(503,"validation_owned_lookup_failed","Validation resource is unavailable.");
+    return {subject,links:links.data??[],hypotheses:hypothesisRows,experiments:experimentRows,participant_count:participants.count??0,participants:participants.data??[],observations:observations.data??[],classifications:childClassifications.data??[],interview_plans:interviewPlans.data??[],interview_sessions:interviewSessions.data??[],survey_plans:surveyPlans.data??[],survey_publications:surveyPublications.data??[]};
   }
   async verifyUpstream(ownerId: string, type: string, id: string) {
-    assertValidationOperation("subject.link", "POST");
-    const upstreamTables: Record<string, string> = {
-      saved_idea: "saved_ideas", opportunity: "opportunities", discover: "discovered_problems",
-      scan: "scan", weekly: "weekly_intelligence_runs",
+    const sources = new Map([
+      ["saved_idea", ["saved_ideas", "opportunity_id"]],
+      ["opportunity", ["opportunities", "label:title,description:pain"]],
+      ["discover", ["discovered_problems", "label:problem_title,description:problem_summary"]],
+      ["scan", ["scan", "label:market"]],
+      ["weekly", ["weekly_intelligence_runs", "description:summary"]],
+    ]);
+    const source = sources.get(type);
+    if (!source) throw new ValidationServerError(400, "invalid_request", "Unsupported provenance type.");
+    const [table, columns] = source;
+    const query = this.db.from(table).select(`id,${columns}`).eq("id", id).eq("user_id", ownerId);
+    const lookup = classifyOwnedLookup(await (type === "weekly" ? query.eq("is_global", false) : query).maybeSingle());
+    if (!lookup.ok) {
+      if (lookup.failure === "lookup_failed")
+        throw new ValidationServerError(503, "validation_owned_lookup_failed", "Research context is temporarily unavailable.");
+      throw new ValidationServerError(404, "not_found", "Upstream resource not found.");
+    }
+    return lookup.data as unknown as Row;
+  }
+  async readSource(ownerId: string, type: string, id: string) {
+    assertValidationOperation("subject.source", "GET");
+    const source = await this.verifyUpstream(ownerId, type, id);
+    const context = type === "saved_idea"
+      ? await this.verifyUpstream(ownerId, "opportunity", String(source.opportunity_id))
+      : source;
+    return {
+      label: typeof context.label === "string" ? context.label.slice(0, 200) : "",
+      description: typeof context.description === "string" ? context.description.slice(0, 4000) : "",
     };
-    const table = upstreamTables[type];
-    if (!table) throw new ValidationServerError(400, "invalid_request", "Unsupported provenance type.");
-    const query = this.db.from(table).select("id").eq("id", id).eq("user_id", ownerId);
-    const { data, error } = await (type === "weekly" ? query.eq("is_global", false) : query).maybeSingle();
-    if (error || !data) throw new ValidationServerError(404, "not_found", "Upstream resource not found.");
   }
   async createSubject(ownerId: string, row: Row, link?: Row) {assertValidationOperation("subject.create","POST"); if (link) await this.verifyUpstream(ownerId, String(link.source_type), String(link.source_row_id)); const { data, error } = await this.db.rpc("validation_create_subject", { p_owner_id: ownerId, p_creation_origin: row.creation_origin, p_label: row.label, p_context_snapshot: row.context_snapshot, p_source_type: link?.source_type ?? null, p_source_row_id: link?.source_row_id ?? null, p_source_version: link?.source_version ?? null, p_link_context_snapshot: link?.context_snapshot ?? {} }); if (error || !data) safe(error, new ValidationServerError(409,"constraint_conflict","Could not create validation subject.")); return data as Row; }
   async addSubjectLink(ownerId: string, subjectId: string, row: Row) {assertValidationOperation("subject.link","POST"); await this.owned("validation_subjects",ownerId,subjectId,"id"); await this.verifyUpstream(ownerId,String(row.source_type),String(row.source_row_id)); const { data,error }=await this.db.from("validation_subject_links").upsert([{...row,owner_id:ownerId,subject_id:subjectId}],{onConflict:"owner_id,subject_id,source_type,source_row_id,link_role",ignoreDuplicates:true}).select("id,subject_id,source_type,source_row_id,source_version,link_role,context_snapshot,created_at").single(); if(error||!data) safe(error,new ValidationServerError(409,"constraint_conflict","Could not add subject link.")); return data; }
@@ -81,9 +97,37 @@ export class ValidationRepository {
   async transition(ownerId:string,id:string,from:string,to:string){assertValidationOperation("experiment.transition","POST"); await ownedValidationVersion(this.db,ownerId,id); const {data,error}=await this.db.rpc("validation_transition_experiment_version",{p_owner_id:ownerId,p_version_id:id,p_expected_lifecycle:from,p_target_lifecycle:to}); if(error||!data) throw new ValidationServerError(409,"invalid_lifecycle_transition","Experiment lifecycle changed or transition is invalid."); return data; }
   async createParticipant(ownerId:string,row:Row){assertValidationOperation("participant.create","POST"); if(row.experiment_id) await ownedValidationExperiment(this.db,ownerId,String(row.experiment_id),"customer_interview"); const {data,error}=await this.db.from("validation_participants").insert([{...row,owner_id:ownerId}]).select("id,experiment_id,identity_mode,pseudonymous_reference,status,consent_mode,consent_purpose,consent_captured_at,created_at").single(); if(error||!data)safe(error,new ValidationServerError(409,"constraint_conflict","Could not create participant.")); return data; }
   async observation(ownerId:string,row:Row){assertValidationOperation("observation.generic","POST"); const ev=await this.owned("validation_experiment_versions",ownerId,String(row.experiment_version_id),"id,experiment_id,hypothesis_version_id,hypothesis_id,subject_id"); if(row.participant_id){const p=await this.owned("validation_participants",ownerId,String(row.participant_id),"id,experiment_id"); if(p.experiment_id&&p.experiment_id!==ev.experiment_id)throw new ValidationServerError(409,"participant_scope_mismatch","Participant is scoped to another experiment.");} const {data,error}=await this.db.rpc("validation_record_observation",{p_owner_id:ownerId,p_experiment_version_id:String(row.experiment_version_id),p_participant_id:row.participant_id?String(row.participant_id):null,p_origin:row.origin,p_modality:row.modality,p_behavioral_event_type:row.behavioral_event_type??null,p_observed_at:row.observed_at,p_source_type:String(row.source_type),p_source_reference:row.source_reference??null,p_collected_by:row.collected_by,p_observation_content:row.observation_content,p_content_fingerprint:row.content_fingerprint??null,p_ingestion_key:row.ingestion_key??null,p_participant_independence_key:row.participant_independence_key??null,p_independence_relationship:row.independence_relationship,p_anonymous_independence_uncertain:row.anonymous_independence_uncertain}); if(error||!data)safe(error,new ValidationServerError(409,"idempotency_conflict","Could not record observation.")); return data; }
-  async classify(ownerId:string,row:Row){assertValidationOperation("classification.create","POST"); const observation=await this.owned("validation_evidence_observations",ownerId,String(row.observation_id),"id,experiment_version_id");await ownedValidationVersion(this.db,ownerId,String(observation.experiment_version_id),"customer_interview"); if(row.supersedes_classification_id){const prior=await this.owned("validation_evidence_classifications",ownerId,String(row.supersedes_classification_id),"id,observation_id");if(prior.observation_id!==String(row.observation_id))throw new ValidationServerError(404,"not_found","Validation resource not found.");} const {data,error}=await this.db.rpc("validation_insert_classification",{p_owner_id:ownerId,p_observation_id:row.observation_id,p_polarity:row.polarity,p_classification_source:row.classification_source,p_authority_status:row.authority_status,p_rationale:row.rationale??null,p_supersedes_classification_id:row.supersedes_classification_id??null}); if(error||!data)safe(error,new ValidationServerError(409,"constraint_conflict","Classification was already superseded.")); return data; }
+  async classify(ownerId: string, row: Row) {
+    assertValidationOperation("classification.create", "POST");
+    const observation = await this.owned("validation_evidence_observations", ownerId, String(row.observation_id), "id,experiment_version_id");
+    await ownedValidationVersion(this.db, ownerId, String(observation.experiment_version_id), "customer_interview");
+    if (row.supersedes_classification_id) {
+      const prior = await this.owned("validation_evidence_classifications", ownerId, String(row.supersedes_classification_id), "id,observation_id");
+      if (prior.observation_id !== observation.id)
+        throw new ValidationServerError(404, "not_found", "Validation resource not found.");
+    }
+    const { data, error } = await this.db.rpc("validation_insert_founder_classification", {
+      p_owner_id: ownerId,
+      p_observation_id: observation.id,
+      p_polarity: row.polarity,
+      p_rationale: row.rationale ?? null,
+      p_supersedes_classification_id: row.supersedes_classification_id ?? null,
+    });
+    if (error?.code === "P0002")
+      throw new ValidationServerError(404, "not_found", "Validation resource not found.");
+    if (error || !data)
+      safe(error, new ValidationServerError(
+        error?.code === "23505" ? 409 : 503, "constraint_conflict", "Could not save the classification. Reload the observation and review its current classification.",
+      ));
+    return data;
+  }
   async createInterviewPlan(ownerId:string,row:Row){assertValidationOperation("interview.plan","POST");await ownedValidationVersion(this.db,ownerId,String(row.p_experiment_version_id),"customer_interview");const{data,error}=await this.db.rpc("validation_create_interview_plan",{p_owner_id:ownerId,...row});if(error||!data)safe(error,new ValidationServerError(409,"constraint_conflict","Could not save interview plan."));return data;}
   async createInterviewSession(ownerId:string,row:Row){assertValidationOperation("interview.create","POST");await ownedValidationVersion(this.db,ownerId,String(row.p_experiment_version_id),"customer_interview");await this.owned("validation_participants",ownerId,String(row.p_participant_id),"id");const plan=await this.owned("validation_interview_plan_versions",ownerId,String(row.p_interview_plan_version_id),"id,experiment_id,experiment_version_id");const ev=await ownedValidationVersion(this.db,ownerId,String(row.p_experiment_version_id),"customer_interview");if(plan.experiment_version_id!==ev.id||plan.experiment_id!==ev.experiment_id)throw new ValidationServerError(404,"not_found","Validation resource is unavailable.");const{data,error}=await this.db.rpc("validation_create_interview_session",{p_owner_id:ownerId,...row});if(error||!data)safe(error,new ValidationServerError(409,"constraint_conflict","Could not create interview."));return data;}
+  async readInterviewNotes(ownerId: string, id: string) {
+    assertValidationOperation("interview.notes", "GET");
+    await ownedValidationSession(this.db, ownerId, id);
+    return this.owned("validation_interview_sessions", ownerId, id, "notes");
+  }
   async updateInterviewSession(ownerId:string,id:string,row:Row){assertValidationOperation("interview.update","POST");await ownedValidationSession(this.db,ownerId,id);const{data,error}=await this.db.rpc("validation_update_interview_session",{p_owner_id:ownerId,p_session_id:id,...row});if(error||!data)safe(error,new ValidationServerError(409,"constraint_conflict","Could not update interview."));return data;}
   async recordInterviewObservation(ownerId:string,row:Row){assertValidationOperation("interview.observation","POST");await ownedValidationSession(this.db,ownerId,String(row.p_interview_session_id));const{data,error}=await this.db.rpc("validation_record_interview_observation_v2",{p_owner_id:ownerId,...row});if(error||!data)interviewObservationFailure(error);return data;}
 }

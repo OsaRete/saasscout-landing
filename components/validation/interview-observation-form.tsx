@@ -78,8 +78,6 @@ export function InterviewObservationForm({
           body: JSON.stringify({
             observationId: observation.id,
             polarity,
-            classificationSource: "user_supplied",
-            authorityStatus: "authoritative",
           }),
         });
       }
@@ -128,7 +126,7 @@ export function InterviewObservationForm({
           onChange={(event) => setKind(event.target.value)}
         >
           <option value="summary">User summary</option>
-          <option value="direct_quote">Direct quote (verbatim)</option>
+          <option value="direct_quote">Founder-transcribed quotation</option>
         </SelectInput>
         <SelectInput
           aria-label="Optional classification"
