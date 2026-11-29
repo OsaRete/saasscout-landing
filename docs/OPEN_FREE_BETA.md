@@ -464,6 +464,22 @@ metrics, guarantees and claims about deferred capabilities against available
 evidence. Keep the review focused on accurate content and usable navigation.
 Hosted public admission remains closed until BETA-07 acceptance.
 
+BETA-06C found material issues in public product claims and release-state
+copy. The operator authorized the focused correction batch. The assessment
+records the original findings, CTA dispositions and production approval
+sequence. [BETA-06C review](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06c-final-local-acceptance-and-landing-review)
+
+The owner approved the focused landing corrections and confirmed personal
+handling and external fulfillment for separately contracted development.
+The landing now leads with “From idea to product. We do it for you.” and
+discloses that professional development is quoted separately. “Join the
+Free Beta” leads to registration while open. “Beta access” leads to the
+access section while closed or unavailable. The protected inquiry prepares
+a draft and offers manual copy to the definitive recipient,
+`cedeomartineze@gmail.com`. Native mail handling and verified receipt
+remain BETA-07 checks. The corrected landing awaits final manual owner
+acceptance. [Final implementation and checks](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06c-approved-implementation-and-verification)
+
 ### Deferred verification debt
 
 Track standalone B4.3 runner compatibility, 164 inherited test-file

@@ -59,7 +59,7 @@ for (const [device, viewport] of [
     const entry = await page.goto(app);
     expect((await entry?.serverAddr())?.port).toBe(backendPort);
     await expect(page.getByText("No invitation is required.", { exact: false })).toBeVisible();
-    await page.getByRole("link", { name: "Join Free Beta", exact: true }).first().click();
+    await page.getByRole("link", { name: "Join the Free Beta", exact: true }).first().click();
     await expect(page).toHaveURL(`${app}/register`);
     await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);

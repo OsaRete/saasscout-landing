@@ -11,9 +11,10 @@ export default function PrivacyPage() {
         <h1 className="mt-10 text-4xl font-bold">Privacy Policy</h1>
 
         <p className="mt-6 text-gray-400">
-          SaaSScout is currently in private beta. We collect only the information
-          needed to operate the product, including your email, account details,
-          market scans, saved ideas, and beta signup information.
+          This policy applies to SaaSScout accounts, research, and Validation
+          participation. We collect only the information needed to operate the
+          product, including your email, account details, market scans, saved
+          ideas, and beta signup information.
         </p>
 
         <p className="mt-5 text-gray-400">

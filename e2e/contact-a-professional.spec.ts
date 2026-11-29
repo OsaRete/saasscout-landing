@@ -70,6 +70,7 @@ test("admitted workspace prepares a single draft and keeps entered details local
   expect(decodeURIComponent((await draft.getAttribute("href"))!)).not.toContain("private-account");
   await expect(page.getByRole("status")).toContainText("Review and send");
   await page.getByText("Email app didn’t open or load the full message?").click();
+  await expect(page.getByText(/copy the draft below into a new email to cedeomartineze@gmail\.com/)).toBeVisible();
   await expect(page.getByLabel("Prepared email message")).toHaveValue(/An invoice tool/);
   await consent.uncheck();
   await expect(draft).toHaveCount(0);
