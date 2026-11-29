@@ -48,13 +48,18 @@ function parseWeeklyReference(value: unknown) {
 }
 
 async function loadWeeklyScanContext(userId: string, reference: string, client: ReturnType<typeof createScanOrchestrationPersistenceClient>) {
-  const { editionId, key, sources, synthetic } = await resolveWeeklyOpportunity(userId, reference, client);
+  const { editionId, key, opportunity, sources, synthetic } = await resolveWeeklyOpportunity(userId, reference, client);
   const groups = new Map<string, typeof sources>();
   for (const source of sources) groups.set(source.origin, [...(groups.get(source.origin) ?? []), source]);
   return {
     title: WEEKLY_BEATS[key].label,
     editionId,
     synthetic,
+    weekly: {
+      segment: opportunity.segment,
+      problem: opportunity.problem,
+      researchObjective: opportunity.next.action,
+    },
     externalSnippets: [...groups].map(([origin, sourceGroup]) => ({
       title: origin,
       content: sourceGroup.map(({ excerpt }) => excerpt).join("\n\n"),
@@ -252,7 +257,8 @@ export async function getScanDiscoveryContext(request: Request) {
       if (params.has("discoveryProblemId")) throw new WeeklyOpportunityUnavailable();
       const context = await loadWeeklyScanContext(user.id, weeklyRef, createScanOrchestrationPersistenceClient());
       return Response.json({
-        title: context.title, editionId: context.editionId, synthetic: context.synthetic, externalSourceCount: context.externalSnippets.length,
+        title: context.title, editionId: context.editionId, synthetic: context.synthetic, weekly: context.weekly,
+        externalSourceCount: context.externalSnippets.length,
       },
         { headers: { "Cache-Control": "private, no-store" } });
     }

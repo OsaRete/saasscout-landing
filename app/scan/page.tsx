@@ -51,6 +51,17 @@ type UserCapabilities = {
   scansThisMonth?: number;
 };
 
+type LinkedScanContext = {
+  id: string;
+  title: string;
+  externalSourceCount: number;
+  editionId?: string;
+  synthetic?: boolean;
+  weekly?: { segment: string; problem: string; researchObjective: string };
+};
+
+type ScanFieldEdit = { weeklyOpportunity: string | null; value: string };
+
 function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
@@ -73,7 +84,7 @@ function ScanPageContent() {
   const hasContextLink = hasWeeklyLink || hasDiscoveryLink;
   const legacyLink = !hasContextLink &&
     ["evidence", "problemId", "problemTitle", "discoveryId"].some((name) => searchParams.has(name));
-  const [linkedContext, setLinkedContext] = useState<{ id: string; title: string; externalSourceCount: number; editionId?: string; synthetic?: boolean } | null>(null);
+  const [linkedContext, setLinkedContext] = useState<LinkedScanContext | null>(null);
   const [unavailableContextId, setUnavailableContextId] = useState<string | null>(null);
   const [processingScanId, setProcessingScanId] = useState<string | null>(null);
   const researchContext = linkedContext?.id === linkedContextId ? linkedContext : null;
@@ -83,8 +94,15 @@ function ScanPageContent() {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [capabilities, setCapabilities] = useState<UserCapabilities | null>(null);
 
-  const [market, setMarket] = useState("");
-  const [audience, setAudience] = useState("");
+  const [marketEdit, setMarketEdit] = useState<ScanFieldEdit>();
+  const [audienceEdit, setAudienceEdit] = useState<ScanFieldEdit>();
+  const weeklyContext = researchContext?.weekly;
+  const market = marketEdit?.weeklyOpportunity === weeklyOpportunity
+    ? marketEdit.value
+    : researchContext?.weekly ? researchContext.title : "";
+  const audience = audienceEdit?.weeklyOpportunity === weeklyOpportunity
+    ? audienceEdit.value
+    : weeklyContext?.segment ?? "";
   const [region, setRegion] = useState("");
   const [evidence, setEvidence] = useState("");
   const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
@@ -149,9 +167,10 @@ if (profileData) {
     const reference = linkedContextId;
 
     async function loadContext() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session || controller.signal.aborted) return;
       try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (controller.signal.aborted) return;
+        if (!session) throw new Error("Research context unavailable");
         const response = await fetch(`/api/scan/workflow?${new URLSearchParams({ [hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId"]: reference })}`, {
           headers: { Authorization: `Bearer ${session.access_token}` },
           signal: controller.signal,
@@ -273,7 +292,7 @@ if (profileData) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!userId || (hasContextLink && !researchContext)) return;
+    if (!userId || researchContext?.synthetic || (hasContextLink && !researchContext)) return;
 
     if (!researchContext?.externalSourceCount && !hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
       setMessage("Evidence is required. Paste at least 20 useful characters or upload a supported TXT, PDF, or DOCX file before running a Scan.");
@@ -386,6 +405,13 @@ if (profileData) {
             {researchContext && (
               <div className="rounded-xl border border-violet-500/30 p-4 text-sm text-violet-200">
                 <p className="font-semibold">Deep Scan for {researchContext.title}</p>
+                {weeklyContext && (
+                  <div className="my-2 space-y-1">
+                    <p>Weekly Intelligence filled in Market / Niche and Target audience. You can edit both fields. Scan has not run.</p>
+                    <p><span className="font-medium">Editorial problem hypothesis</span> — {weeklyContext.problem}</p>
+                    <p><span className="font-medium">Suggested research objective</span> — {weeklyContext.researchObjective}</p>
+                  </div>
+                )}
                 {researchContext.synthetic ? (
                   <p className="mt-1">Synthetic local acceptance edition. Review these fictional excerpts in Weekly Intelligence.</p>
                 ) : (
@@ -394,7 +420,7 @@ if (profileData) {
                 {researchContext.editionId && (
                   <Link className="underline" href={`/weekly?editionId=${researchContext.editionId}#weekly-evidence`}>Review Weekly source excerpts</Link>
                 )}
-                {!researchContext.synthetic && <p>{researchContext.externalSourceCount
+                {researchContext.synthetic ? <p>Scan execution is disabled for this synthetic edition.</p> : <p>{researchContext.externalSourceCount
                   ? `This Scan can use excerpts from ${researchContext.externalSourceCount} source groups. Add your own research if available.`
                   : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>}
               </div>
@@ -410,32 +436,34 @@ if (profileData) {
               <p className="text-sm text-gray-300">This older link can open the Scan form. Add original evidence to begin.</p>
             )}
             <div>
-              <label className="mb-2 block text-sm text-gray-300">
+              <label htmlFor="scan-market" className="mb-2 block text-sm text-gray-300">
                 Market / Niche
               </label>
 
               <input
+                id="scan-market"
                 type="text"
                 maxLength={120}
-                placeholder={researchContext?.title || "Context: Freelance designers, fitness coaches, book authors..."}
+                placeholder={(!weeklyContext && researchContext?.title) || "Context: Freelance designers, fitness coaches, book authors..."}
                 value={market}
-                onChange={(e) => setMarket(e.target.value)}
+                onChange={(e) => setMarketEdit({ weeklyOpportunity, value: e.target.value })}
                 className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
               />
             </div>
 
             <div className="grid gap-5 md:grid-cols-2">
               <div>
-                <label className="mb-2 block text-sm text-gray-300">
+                <label htmlFor="scan-audience" className="mb-2 block text-sm text-gray-300">
                   Target audience
                 </label>
 
                 <input
+                  id="scan-audience"
                   type="text"
                   maxLength={120}
                   placeholder="Solo founders, agencies, coaches..."
                   value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
+                  onChange={(e) => setAudienceEdit({ weeklyOpportunity, value: e.target.value })}
                   className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
                 />
               </div>

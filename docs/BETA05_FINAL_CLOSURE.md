@@ -1,6 +1,6 @@
 # BETA-05 technical acceptance and operator review
 
-**PASS — TECHNICAL ACCEPTANCE COMPLETE; READY FOR OPERATOR REVIEW.** Active-local Weekly is ready for manual review. Formal closure awaits operator review and explicit cleanup authorization for the 13 retained synthetic editions.
+**PASS — WEEKLY-TO-SCAN CORRECTED; READY FOR FINAL OPERATOR VERIFICATION.** The product owner accepted the Weekly experience and requested one Scan handoff correction. Formal closure awaits final verification and explicit cleanup authorization for the 13 retained synthetic editions.
 
 ## A–D. Baseline, migration and reader activation
 
@@ -55,7 +55,7 @@ Three temporary Auth identities, their sessions, profiles and permission rows, t
 
 ## O–P. Operator review and authorized cleanup
 
-Sign in with your existing local account. Open **Open Weekly Intelligence** from the Dashboard, or open [Weekly Intelligence](http://localhost:3000/weekly). Check the synthetic label, November 16 edition date, research window, executive brief, supporting excerpts and counterevidence. Open the [edition archive](http://localhost:3000/weekly?archive=1), select **Older editions** and open the remaining historical edition. Refresh the detail and return to the archive. Try **Open in Scan** to review the source link and disabled synthetic execution. **Plan a private validation study** should prefill the hypothesis context. For manual review, inspect the prefill without saving a study, because a saved link will block archive cleanup until reviewed.
+Sign in with your existing local account. Open **Open Weekly Intelligence** from the Dashboard, or open [Weekly Intelligence](http://localhost:3000/weekly). Check the synthetic label, November 16 edition date, research window, executive brief, supporting excerpts and counterevidence. Open the [edition archive](http://localhost:3000/weekly?archive=1), select **Older editions** and open the remaining historical edition. Refresh the detail and return to the archive. Follow the Scan verification steps below. **Plan a private validation study** should prefill the hypothesis context. Inspect the prefill without saving a study, because a saved link will block archive cleanup until reviewed.
 
 Once you complete review and explicitly authorize cleanup, the guarded operator command is:
 
@@ -72,3 +72,42 @@ The local closure commit is recorded on `codex/local-beta-readiness` with the ac
 BETA-06 retains standalone B4.3 runner compatibility, 164 inherited test-file TypeScript diagnostics, four opt-in checks, tracked Scan Artifact database checks and three inherited lint warnings. It awaits manual BETA-05 review and demonstration cleanup before any work begins.
 
 BETA-07 must publish a reviewed real edition **before public Open Beta admission opens**, with approved public sources, useful and reviewable findings, uncertainty, counterevidence and next steps. The target remains Monday at 06:00 America/Bahia. Hosted scheduling compatibility, authenticated Cron, source approval, retry and concurrency bounds, model quality, monetary approval, provider pricing and reconciliation, recovery and legacy deployment containment remain production acceptance requirements. [First real edition and hosted controls](./BETA05_MIGRATION_CHECKPOINT.md#m-o-expected-ledger-compatibility-and-remaining-gates)
+
+## Product-owner feedback and Scan handoff correction
+
+The product owner accepted the editorial structure, latest edition, archive, sources and excerpts, supporting and contradicting evidence, competitive gaps, hypotheses, commercial assumptions, recommended Validation actions, Market Evolution, fallback, and the Weekly-to-Validation experience. Their remaining finding was that **Open in Scan** took them to a form with empty inputs.
+
+The desktop failure reproduced as an ordinary eligible Free founder. The authenticated Scan context request returned HTTP 200 for the chosen published edition. The response contained the title, edition ID, synthetic marker and source group count. The title went into the Market / Niche placeholder while the controlled input remained empty. The server had resolved the opportunity, but its segment, problem and recommended action were missing from the response.
+
+The existing authenticated context request now projects those three values from the authorized published opportunity. The Scan form derives its initial values from that response and keeps founder edits scoped to the Weekly reference. Edits made while the request is loading, including a cleared field, survive subsequent renders. The handoff requires an explicit submit, and the synthetic edition keeps the button and submit handler disabled.
+
+| Scan surface | Imported value |
+| --- | --- |
+| Market / Niche | The selected opportunity's canonical title. Editable. |
+| Target audience | The selected opportunity's affected segment. Editable. |
+| Imported context panel | Editorial problem hypothesis and suggested research objective from the recommended next action. Scan has no visible description or objective input. |
+| Region and pasted research evidence | Start empty. Founders can supply their own region and research. |
+| Weekly source link and synthetic indicator | The link opens the resolved edition at its reviewable source excerpts. The local synthetic label stays visible in Scan. |
+
+The same server-side resolver enforces reader eligibility and publication and verifies the requested opportunity's association with the edition. The response is private and uncached. The UI displays a loading status while resolving and a neutral unavailable message for denied or missing context. Submitted research and authorized source excerpts retain their existing provenance paths. Editorial hypotheses stay outside pasted evidence and qualified evidence. Disposable tests verified that unpublished and forged requests fail safely, and that a synthetic request sent directly to an enabled mocked Scan instance is rejected before any claim or reservation.
+
+### Focused verification
+
+| Command or probe | Result |
+| --- | --- |
+| `node --env-file=.env.local "$evidence/active.mjs" before` and `node --env-file=.env.local "$evidence/active.mjs" after` | Reproduced the empty form. Corrected desktop and Pixel 5 Chromium flows passed with an ordinary Free founder. They covered exact prefill, editable values, clearing an imported field, edits during a delayed response, direct Scan, three reviewable reserved-domain excerpts, forged and ineligible links, and Validation title and synthetic context prefill. Anonymous GET returned 401, denied context GET returned 404, and the disabled execution endpoint returned 503. Browser navigation sent zero Scan POSTs. No Validation study was created. |
+| `node --test tests/{weekly-editorial,weekly-intelligence-consolidation,weekly-intelligence-quality,beta-membership,discovery-weekly-owner-isolation,intelligence-workspace-ui,scan-server-orchestration,legacy-scan-lifecycle,legacy-scan-status-regression,provider-spending,validation-release-boundary}.test.ts` | 3,242 passed, zero failed or skipped. |
+| `node_modules/.bin/tsc --noEmit --pretty false -p "$evidence/app-tsconfig.json"` and `npm run lint` | Application TypeScript passed. Lint had zero errors and three inherited warnings. |
+| `BETA_ACCEPTANCE_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node scripts/beta05-weekly-acceptance.mjs "$fixture/db"` | In a disposable source copy using project `beta05-handoff`, the launcher's production Next.js build and Chromium suite passed. The suite exercised both handoffs, unauthorized and unpublished references, a real-shaped explicit Scan with mocked providers, and synthetic rejection. It intercepted 14 search, seven Weekly model and two Scan model transport attempts. Unexpected egress was zero. |
+| `git diff --check` and `git diff --cached --check` | Both passed. The Studio customization is outside the focused commit. |
+
+The protected handoff verification logs and browser probe are under `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/handoff/` (`$evidence` above). Two interrupted browser harness runs left temporary identities. Both were removed through local Auth, and all 2,927 pre-existing audit entries matched their original fingerprint. The sole data difference across the 128 relation fingerprints was 24 appended Auth audit rows from testing. Founder records, Scan quotas and claims, Validation and the editorial archive matched. All 13 retained editions matched the approved manifest by ID, period and payload digest. The local ledger remains 61 applied, zero pending, with the approved BETA-05 migration recorded once. Both encrypted backup checksums passed.
+
+Local Open Free admission and all six Validation methods remain enabled. The legacy quarantine had zero application-role grants, and the editorial resolver remained executable by the service role only. The live scheduler reported generation and publication off, the retired generation route returned 410, and Scan execution and advanced Data Moat settings remained disabled. Spending policy and Weekly limits remained at zero. The handoff produced zero generation claims, quota consumption, reservations, real provider dispatches or billable calls.
+
+### Final operator verification
+
+1. Use your ordinary local account at [the Dashboard](http://localhost:3000/dashboard). Open Weekly Intelligence and select **Open in Scan** from the latest edition's **Invoice reconciliation** opportunity.
+2. Confirm Market / Niche contains the title and Target audience matches the opportunity's affected segment. Check the problem hypothesis, suggested research objective and synthetic label. Edit both fields and confirm the edits stay visible. The synthetic demo shows that Scan has not run and keeps **Find Opportunities** disabled.
+3. Use **Review Weekly source excerpts** to return to the edition. Confirm the excerpts are readable there. **Plan a private validation study** should still prefill the study context. Leave the study unsaved during cleanup review.
+4. Confirm the handoff and explicitly authorize the guarded archive cleanup above. The 13 editions remain available until that approval. Their reserved example URLs are intentional. Real source URLs and provenance remain part of BETA-07 acceptance. BETA-06 begins only after the local demonstration cleanup and formal BETA-05 closure.

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
-import { chromium, devices } from "@playwright/test";
+import { chromium, devices, expect } from "@playwright/test";
 
 const fixture = realpathSync(process.argv[2]);
 assert.notEqual(fixture, realpathSync(process.cwd()));
@@ -260,8 +260,28 @@ try {
   assert.deepEqual(providerCalls(), ["weekly-search", "weekly-search", "weekly-model"]);
 
   // Navigation is read-only. Explicit execution enters the normal Scan budget and evidence boundary.
+  const opportunity = edition.content.opportunities.find(({ key }) => key === "invoice-reconciliation");
+  const scanPosts = [];
+  desktop.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/scan/workflow" && request.method() === "POST") scanPosts.push(request);
+  });
   await desktop.getByRole("link", { name: "Open in Scan" }).click();
   await desktop.getByText("Deep Scan for Invoice reconciliation").waitFor();
+  const market = desktop.getByRole("textbox", { name: "Market / Niche" });
+  const audience = desktop.getByRole("textbox", { name: "Target audience" });
+  await expect(market).toHaveValue("Invoice reconciliation");
+  await expect(audience).toHaveValue(opportunity.segment);
+  await expect(desktop.getByText(opportunity.problem, { exact: false })).toBeVisible();
+  await expect(desktop.getByText(opportunity.next.action, { exact: false })).toBeVisible();
+  await expect(desktop.getByPlaceholder(/Paste Reddit posts/)).toHaveValue("");
+  await market.fill("Founder-edited market");
+  await audience.clear();
+  await expect(market).toHaveValue("Founder-edited market");
+  await expect(audience).toHaveValue("");
+  await desktop.goto(app + "/scan");
+  await expect(market).toHaveValue("");
+  await expect(audience).toHaveValue("");
+  assert.deepEqual(scanPosts, []);
   assert.equal(ledger(), "3");
   const forged = `${editionId}:access-review-evidence`;
   assert.equal((await request(`/api/scan/workflow?weeklyOpportunity=${forged}`, { headers: withAuth(a) })).status, 404);
@@ -374,6 +394,9 @@ try {
   const syntheticContext = await request(`/api/scan/workflow?weeklyOpportunity=${syntheticReference}`, { headers: withAuth(a) });
   assert.equal(syntheticContext.status, 200);
   assert.equal((await syntheticContext.json()).synthetic, true);
+  await mobile.getByRole("link", { name: "Open in Scan" }).click();
+  await expect(mobile.getByRole("textbox", { name: "Target audience" })).toHaveValue(opportunity.segment);
+  await expect(mobile.getByText("Scan execution is disabled for this synthetic edition.")).toBeVisible();
   const syntheticScan = await request("/api/scan/workflow", {
     method: "POST", headers: { ...withAuth(a), "Content-Type": "application/json" },
     body: JSON.stringify({ weeklyOpportunity: syntheticReference, intent: {} }),
