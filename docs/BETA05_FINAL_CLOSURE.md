@@ -1,6 +1,6 @@
-# BETA-05 technical acceptance and operator review
+# BETA-05 formal local closure
 
-**PASS — WEEKLY-TO-SCAN CORRECTED; READY FOR FINAL OPERATOR VERIFICATION.** The product owner accepted the Weekly experience and requested one Scan handoff correction. Formal closure awaits final verification and explicit cleanup authorization for the 13 retained synthetic editions.
+**PASS — BETA-05 FORMALLY CLOSED; READY FOR BETA-06.** The product owner accepted Weekly and the corrected Scan handoff, then authorized the removal of all 13 temporary editions. The guarded cleanup and final active-local acceptance passed. BETA-06 integrated acceptance and BETA-07 production acceptance are separate release stages.
 
 ## A–D. Baseline, migration and reader activation
 
@@ -29,12 +29,12 @@ The Weekly-to-Scan handoff resolved the published edition and opportunity to thr
 
 The Weekly-to-Validation handoff resolved the published identifier and recorded synthetic provenance on the authoritative source link. The temporary study remained private to its initiating founder and contained hypothesis context. The other Free founder received 404, and the study had zero experiments, human observations or qualified evidence. No participation link was created. The active Validation browser showed Interviews, Surveys, Landing Pages, Interactive Prototypes, External MVP Testing and Commercial Intent. Existing consent, identity, corrections, removal and evidence integrity are covered by the accepted BETA-04 tests and unchanged data and catalog evidence.
 
-## K–L. Verification and zero spending
+## K–L. Earlier technical acceptance and zero spending
 
 | Verification | Actual result |
 | --- | --- |
 | `node_modules/.bin/supabase migration list --local`, approved SHA-256 and archive checksums, protected PostgreSQL preservation scripts | Passed. Only the approved migration is recorded for BETA-05. No migration ran during reader acceptance. |
-| `node --env-file=.env.local "$closure/run.mjs" "$closure" active` | Desktop and mobile Chromium and 25 explicit loopback API assertions passed. The original cleanup transaction then rolled back when the append-only trigger rejected deletion. The corrected cleanup was verified separately in the disposable database and executed against the exact active fixture IDs. |
+| `node --env-file=.env.local "$closure/run.mjs" "$closure" active` | Desktop and mobile Chromium and 25 explicit loopback API assertions passed. The first temporary study cleanup rolled back when an append-only trigger rejected deletion. The corrected study cleanup was verified in disposable PostgreSQL and executed against the exact study and link. The 13 editions remained for operator review. |
 | `node "$closure/run.mjs" "$closure" disposable "$scratch"` and protected `cleanup-study.sql` probe | Exact archive cleanup removed 13 fixtures and preserved an unrelated edition. Invalid manifest was refused. Study cleanup rejected a mismatched subject and preserved an unrelated study, its link and the append-only guards. |
 | `node --test tests/{weekly-editorial,weekly-intelligence-consolidation,weekly-intelligence-quality,beta-membership,discovery-weekly-owner-isolation,intelligence-workspace-ui,scan-server-orchestration,legacy-scan-lifecycle,legacy-scan-status-regression,provider-spending,validation-release-boundary}.test.ts` | **3,242 passed**, zero failed or skipped. |
 | `node_modules/.bin/tsc --noEmit --pretty false -p "$scratch/app-tsconfig.json"` and `npm run build` in the disposable source copy | Application TypeScript and the production build passed. |
@@ -49,27 +49,27 @@ The existing canonical table stores one edition per Bahia Monday with stable IDs
 
 The accepted PostgreSQL storage projection including indexes, inline excerpts and four reservation rows per edition is **425,984 B at 52 editions**, **811,008 B at 156**, and **1,212,416 B at 260**. These are measurements of fixture-shaped tables and do not include backups, WAL, bloat, logging or billing. [Archive storage methodology](./BETA05_MIGRATION_CHECKPOINT.md#j-editorial-archive-retention-and-future-data-moat)
 
-The 13 retained published fixtures cover the distinct Bahia Mondays from **August 24 to November 16, 2026**. Each is labeled as a synthetic local acceptance edition. They use reserved example hosts and have zero provider reservations and zero dependent Validation links. The exact UUIDs, periods and database content digests are in `active-edition-manifest.json` in the permission-restricted local review directory under `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/`. The matching manifest, scripts and hashes are outside Git.
+The 13 temporarily retained fixtures covered the distinct Bahia Mondays from **August 24 to November 16, 2026**. Each displayed the synthetic local acceptance label and used reserved example hosts. The protected `active-edition-manifest.json` under `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/` records the exact UUIDs, periods and content digests. The matching manifest, scripts and hashes are outside Git. All 13 editions have since been removed.
 
 Three temporary Auth identities, their sessions, profiles and permission rows, the fixture's Validation write budget, the private study and its link were removed. The cleanup took exclusive locks on the two Validation tables, verified the exact synthetic ownership and lack of descendants, and restored both append-only guards within the same transaction. The unrelated control and unchanged enabled guards were independently verified in disposable PostgreSQL. The active post-cleanup data comparison found only the 13 retained editions and 12 appended Supabase Auth audit entries from fixture operations. All 2,912 pre-existing audit entries matched their original fingerprint. The audit trail remains append-only.
 
 ## O–P. Operator review and authorized cleanup
 
-Sign in with your existing local account. Open **Open Weekly Intelligence** from the Dashboard, or open [Weekly Intelligence](http://localhost:3000/weekly). Check the synthetic label, November 16 edition date, research window, executive brief, supporting excerpts and counterevidence. Open the [edition archive](http://localhost:3000/weekly?archive=1), select **Older editions** and open the remaining historical edition. Refresh the detail and return to the archive. Follow the Scan verification steps below. **Plan a private validation study** should prefill the hypothesis context. Inspect the prefill without saving a study, because a saved link will block archive cleanup until reviewed.
+The product owner accepted the editorial structure, historical archive, fallback behavior, cross-pillar continuity and corrected Weekly-to-Scan interface. They expressly authorized removing the exact 13 fixtures and any verified fixture dependencies. The browser and API assertions in this record were run by automation.
 
-Once you complete review and explicitly authorize cleanup, the guarded operator command is:
+The approved transaction ran once with this command.
 
 ```bash
 bash "$HOME/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/cleanup-retained.sh" --operator-approved
 ```
 
-The script reverifies the active-local project, socket binding, approved ledger, zero spending limits and private manifest hashes. One transaction locks the relevant tables and checks all 13 exact IDs, periods and payload digests, the local marker, published state, and absence of reservations and Validation dependencies. A mismatch or dependency aborts the transaction. After deletion, verify an empty published projection, unchanged unrelated relations and zero reservations. The archive stays available for manual review until cleanup is expressly approved and must be removed before BETA-06 starts. No automatic cleanup is scheduled.
+The script verified the project, port, database, approved ledger, zero spending limits and protected file checksums. One transaction locked the relevant tables, rechecked the 13 IDs, periods, payload digests, published state and fixture marker, and required zero linked reservations and Validation provenance rows. The deletion count had to be exactly 13 before commit. Preflight found the only inbound foreign key used `ON DELETE RESTRICT` and the edition table had zero user-defined triggers. The transaction completed with integrity protections intact.
 
 ## Q–R. Git and remaining release requirements
 
-The local closure commit is recorded on `codex/local-beta-readiness` with the accepted BETA-04 commit as its direct parent. The Git index is clean and the operator's pre-existing Studio customization remains the only unstaged tracked change. Resolve the local commit identifier with `git rev-parse HEAD`. Database rows, protected manifests, backup files, private data and local credentials are outside the commit.
+The accepted BETA-05 implementation follows BETA-04, and the focused closure commit follows the accepted Scan correction `2b8ff122951ba1d4db54e1d984be4ed7ed644033` on `codex/local-beta-readiness`. The Git index is clean and the pre-existing Studio customization remains the only unstaged tracked change. Database rows, manifests, backups, private data and credentials stay outside Git.
 
-BETA-06 retains standalone B4.3 runner compatibility, 164 inherited test-file TypeScript diagnostics, four opt-in checks, tracked Scan Artifact database checks and three inherited lint warnings. It awaits manual BETA-05 review and demonstration cleanup before any work begins.
+BETA-06 retains standalone B4.3 runner compatibility, 164 inherited test-file TypeScript diagnostics, four opt-in checks, tracked Scan Artifact database checks and three inherited lint warnings. The tests run for formal closure reproduced the three lint warnings. The remaining debt figures come from prior acceptance.
 
 BETA-07 must publish a reviewed real edition **before public Open Beta admission opens**, with approved public sources, useful and reviewable findings, uncertainty, counterevidence and next steps. The target remains Monday at 06:00 America/Bahia. Hosted scheduling compatibility, authenticated Cron, source approval, retry and concurrency bounds, model quality, monetary approval, provider pricing and reconciliation, recovery and legacy deployment containment remain production acceptance requirements. [First real edition and hosted controls](./BETA05_MIGRATION_CHECKPOINT.md#m-o-expected-ledger-compatibility-and-remaining-gates)
 
@@ -105,9 +105,39 @@ The protected handoff verification logs and browser probe are under `~/Library/A
 
 Local Open Free admission and all six Validation methods remain enabled. The legacy quarantine had zero application-role grants, and the editorial resolver remained executable by the service role only. The live scheduler reported generation and publication off, the retired generation route returned 410, and Scan execution and advanced Data Moat settings remained disabled. Spending policy and Weekly limits remained at zero. The handoff produced zero generation claims, quota consumption, reservations, real provider dispatches or billable calls.
 
-### Final operator verification
+## Formal closure verification
 
-1. Use your ordinary local account at [the Dashboard](http://localhost:3000/dashboard). Open Weekly Intelligence and select **Open in Scan** from the latest edition's **Invoice reconciliation** opportunity.
-2. Confirm Market / Niche contains the title and Target audience matches the opportunity's affected segment. Check the problem hypothesis, suggested research objective and synthetic label. Edit both fields and confirm the edits stay visible. The synthetic demo shows that Scan has not run and keeps **Find Opportunities** disabled.
-3. Use **Review Weekly source excerpts** to return to the edition. Confirm the excerpts are readable there. **Plan a private validation study** should still prefill the study context. Leave the study unsaved during cleanup review.
-4. Confirm the handoff and explicitly authorize the guarded archive cleanup above. The 13 editions remain available until that approval. Their reserved example URLs are intentional. Real source URLs and provenance remain part of BETA-07 acceptance. BETA-06 begins only after the local demonstration cleanup and formal BETA-05 closure.
+### Exact inventory, backup and preservation
+
+The complete removed inventory is the approved manifest, SHA-256 `1b4ee42830606c05fb31f6151e40f574212b42abbe5c92887e64d3584b98beb6`, and its matched `inventory-before.json` in the protected verification directory. The latter records the opportunity keys and source IDs within each exact edition. The 13 rows contained **9 embedded opportunities and 27 embedded source entries**, which were removed with their parent payloads. There were zero separate fixture reservations, Validation links or persisted Scan provenance records. The post-cleanup inventory found zero edition rows, matching fixture IDs or fixture dependencies. Required immutable audit history was retained.
+
+The verified local target was `saasscout-landing`, `127.0.0.1:54322/postgres`, with the app at `http://localhost:3000`. The branch and its two accepted commits matched the baseline. The ledger remains **61 applied, zero pending**, with migration `20261128170349_beta05_central_weekly_editorial.sql` recorded exactly once. Its approved digest above matched. The earlier pre-migration backup checksums and isolated 127-relation recovery evidence matched.
+
+A fresh encrypted database and roles backup covered the exact pre-cleanup state. Both checksums passed. The archives restored into the matching PostgreSQL image with no networking or published port and with database files on a temporary filesystem. The fresh restore matched all **128** pre-cleanup relation fingerprints. The encryption key is stored separately. This backup contains the pre-cleanup state and remains protected for local recovery.
+
+The immediate comparison found **127 unchanged relations** and one changed relation, `public.weekly_editorial_editions`, from 13 to zero rows. The only further difference after the browser probe was **five appended Supabase Auth audit entries** for the temporary reader. All **2,951** pre-existing audit entries matched. Across the full task, **126 relations were identical**. Founder accounts, private research, Scan and Discovery history, owner-scoped Weekly records, Validation studies and responses, qualified evidence, immutable snapshots, spending and quotas, and migration history were preserved. No temporary reader remains. Identical pre- and post-cleanup schema fingerprints cover grants, RLS and integrity guards. Legacy quarantined tables had zero application-role grants.
+
+### Final reader, handoffs and spending
+
+An eligible temporary ordinary Free founder opened Weekly from the Dashboard on desktop and Pixel 5 Chromium. Latest and archive showed **No Weekly editions have been published yet**. The archive stayed empty after reload and the latest route exposed no fabricated fallback. All 13 removed edition links returned 404. The nine removed opportunity references returned 404 for both Scan context and Validation sources. The browser showed safe unavailable states and empty fields. A direct attempt to create a study from a removed reference returned 404 without persisting a study. Direct Scan and independent private Validation remained editable, and all six Validation methods were visible.
+
+The running scheduler status showed generation and publication off, provider spending disabled, and zero Weekly limits and reservations. The retired Weekly generator returned 410 and Scan execution returned 503. Local settings kept Scan execution and advanced Data Moat off. Ordinary local Free admission remains enabled. The acceptance run caused zero generation claims, quota consumption, reservations, provider dispatches and billable calls. Application browser navigations caused zero writes, uncaught page errors or non-loopback requests. Hosted release gates remain in the runbook.
+
+### Commands and results
+
+`$closure` is `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/` and `$evidence` is its protected `formal.vqTjdx/` subdirectory.
+
+| Verification | Result |
+| --- | --- |
+| `node_modules/.bin/supabase migration list --local` and `shasum -a 256 supabase/migrations/20261128170349_beta05_central_weekly_editorial.sql` | 61 applied, zero pending, approved version once and approved digest matched. |
+| `pg_dump --format=custom --serializable-deferrable -U supabase_admin -d postgres`, `pg_dumpall --roles-only -U supabase_admin -l postgres`, and `shasum -a 256 -c SHA256SUMS` | Streamed into protected AES-256 archives. Both checksums passed. `pg_restore --exit-on-error` in isolated PostgreSQL and `cmp "$evidence/before.txt" "$evidence/restored.txt"` passed. |
+| `bash "$closure/cleanup-retained.sh" --operator-approved` and local PostgreSQL probes using `"$evidence/inventory.sql"` and `"$closure/preservation.sql"` | Committed the exact 13 deletions. Zero dependencies or orphans. Schema fingerprints matched. Previously accepted disposable checks cover refusal of an invalid manifest and preservation of an unrelated control edition. |
+| `node --env-file=.env.local "$evidence/reader.mjs" "$evidence/inventory-before.json"` and `node --env-file=.env.local "$closure/settings.mjs"` | Desktop, Pixel 5, 39 loopback HTTP checks and three PostgREST denials passed. Six Validation methods and containment settings verified. |
+| `node --test tests/{weekly-editorial,weekly-intelligence-consolidation,weekly-intelligence-quality,beta-membership,discovery-weekly-owner-isolation,intelligence-workspace-ui,scan-server-orchestration,legacy-scan-lifecycle,legacy-scan-status-regression,provider-spending,validation-release-boundary}.test.ts` | 3,242 passed, zero failed or skipped. |
+| `node_modules/.bin/tsc --noEmit --pretty false -p "$evidence/app-tsconfig.json"`, `npm run lint`, `git diff --check`, and `git diff --cached --check` | Passed. Lint reported zero errors and three inherited warnings. The accepted production build still applies because this closure changed only documentation and fixture data. |
+
+### BETA-06 product decisions and BETA-07 gates
+
+- **Original Weekly sources in Scan.** The product owner approved reusing eligible original source material from real published editions to avoid manual copying. Inspect the current implementation first. Verify provenance, authorization, source independence, evidence quality, publication eligibility, privacy, permitted usage and Scan grounding. Propose the smallest secure change if required. When eligible material is insufficient, require founder-provided evidence. Keep explicit founder review and submission. Exclude AI interpretations as independent evidence, unproven hypotheses as facts, synthetic sources, unauthorized private research, cross-founder Validation evidence, duplicate corroboration, automatic human qualification, automatic execution or quota use, and advanced Data Moat.
+- **Contact a Professional.** The product owner confirmed the existing sidebar entry point. BETA-06 will verify its actual journey, forms, links and actions, input validation, error and success states, authentication and authorization, privacy and consent before external disclosure, abuse and spam controls where applicable, delivery or persistence, desktop and mobile usability, and external side effects or costs. A delivery claim requires verified evidence. [BETA-06 acceptance workstreams](./OPEN_FREE_BETA.md#beta-06-integrated-product-acceptance)
+- **Production.** BETA-07 requires real source URLs and provenance, provider and price verification, explicit monetary and request ceilings, hosted scheduler compatibility and authentication, bounded retries and concurrency, recovery, billing reconciliation, legacy deployment containment, and production acceptance across all four pillars. The first real edition needs supporting and contradicting evidence, honest uncertainty and actionable next steps. Keep public Open Beta admission closed until a real, reviewed, valid edition is published and the production gates pass. The target remains Monday 06:00 `America/Bahia`. [BETA-07 production gates](./OPEN_FREE_BETA.md#beta-07-production-acceptance-and-public-admission)

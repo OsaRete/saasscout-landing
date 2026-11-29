@@ -418,7 +418,55 @@ scheduler ingress and spending contained during the transition. Follow the
 for release switches, Monday schedules, source review, capacity, recovery and
 BETA-07 live evaluation. The [migration checkpoint](./BETA05_MIGRATION_CHECKPOINT.md)
 records the exact revised digest, active-local backup and paginated archive.
-The [technical acceptance report](./BETA05_FINAL_CLOSURE.md) records local
-reader verification and the protected demonstration cleanup procedure.
-Keep hosted public admission closed until the first real edition is reviewed
-and published under BETA-07.
+The [formal BETA-05 closure record](./BETA05_FINAL_CLOSURE.md) records operator
+acceptance, the Scan handoff correction, scoped removal of all 13 demonstration
+editions and the verified empty archive. Weekly reader access remains available
+to eligible local founders.
+
+## BETA-06 integrated product acceptance
+
+### Reuse eligible original Weekly sources in Scan
+
+The product owner approved reusing original source material from real,
+published Weekly editions so founders can review eligible excerpts already
+held by SaaSScout without copying them manually. Inspect the current
+identifier-based handoff and Scan grounding contract first. Verify provenance,
+reader authorization, source independence, evidence quality, publication
+eligibility, privacy, and permitted source usage. Propose the smallest secure
+correction if the current implementation leaves a gap. Require more
+founder-provided evidence when eligible material falls short.
+
+Keep AI interpretations and editorial hypotheses separate from independent
+source evidence. Exclude synthetic material, unauthorized private research
+and private Validation evidence from other founders. Account for common
+origins and duplicates before assessing corroboration. Keep human evidence
+qualification, explicit founder review and submission, existing quota and
+spending controls, and disabled advanced Data Moat unchanged. Navigation
+alone consumes zero Scan quota and starts no execution.
+
+### Contact a Professional
+
+The product owner confirmed the existing sidebar entry point and its
+commercial importance. Verify that actual journey on desktop and mobile,
+including navigation, forms, links, actions, input validation, and error and
+success states. Check authentication, authorization, privacy and consent
+before external disclosure, and abuse and spam controls wherever applicable.
+Verify what persists or reaches a recipient and record any external side
+effects or costs. Describe delivery as verified only when the implementation
+and acceptance evidence establish it.
+
+Carry forward standalone B4.3 runner compatibility, 164 inherited test-file
+TypeScript diagnostics, four opt-in tests, tracked Scan Artifact database
+checks and three inherited ESLint warnings.
+
+## BETA-07 production acceptance and public admission
+
+Keep public Open Beta admission closed until all four pillars pass production
+acceptance and at least one real, reviewed, valid Weekly edition is published.
+Keep Monday 06:00 `America/Bahia` as the Weekly publication target. Verify
+real source URLs and provenance, provider configuration and pricing, explicit
+monetary and request ceilings, hosted scheduler compatibility and
+authentication, bounded retries and concurrency, billing reconciliation,
+failure recovery, and legacy deployment containment. Editorial review must
+verify supporting and contradicting evidence, honest uncertainty, and
+actionable next steps. [Weekly hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md#hosted-transition-and-live-evaluation)
