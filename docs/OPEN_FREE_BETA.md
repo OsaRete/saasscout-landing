@@ -425,6 +425,11 @@ to eligible local founders.
 
 ## BETA-06 integrated product acceptance
 
+**Formally closed.** The product owner accepted BETA-06A, BETA-06B and
+BETA-06C. The accepted local application candidate is
+`c2802bedeac893bcf7d246f4376ae6bd7cf7ae77`. Zero confirmed local P0 or P1
+blockers remain. [Formal closure record](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06-formal-closure)
+
 ### Reuse eligible original Weekly sources in Scan
 
 The product owner approved reusing original source material from real,
@@ -477,8 +482,12 @@ Free Beta” leads to registration while open. “Beta access” leads to the
 access section while closed or unavailable. The protected inquiry prepares
 a draft and offers manual copy to the definitive recipient,
 `cedeomartineze@gmail.com`. Native mail handling and verified receipt
-remain BETA-07 checks. The corrected landing awaits final manual owner
-acceptance. [Final implementation and checks](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06c-approved-implementation-and-verification)
+remain BETA-07 checks. The owner manually accepted the corrected landing
+and verified the same recipient in the generated draft and manual copy,
+with subject “SaaSScout project inquiry.” The owner's observation that both
+landing CTAs appeared to lead to login is a non-blocking local finding with
+an unconfirmed cause. BETA-07B includes the signed-out hosted check.
+[Final operator acceptance](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06-formal-closure)
 
 ### Deferred verification debt
 
@@ -490,10 +499,23 @@ checks and three inherited ESLint warnings outside the BETA-06C acceptance scope
 
 Keep public Open Beta admission closed until all four pillars pass production
 acceptance and at least one real, reviewed, valid Weekly edition is published.
-Keep Monday 06:00 `America/Bahia` as the Weekly publication target. Verify
-real source URLs and provenance, provider configuration and pricing, explicit
-monetary and request ceilings, hosted scheduler compatibility and
-authentication, bounded retries and concurrency, billing reconciliation,
-failure recovery, and legacy deployment containment. Editorial review must
-verify supporting and contradicting evidence, honest uncertainty, and
-actionable next steps. [Weekly hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md#hosted-transition-and-live-evaluation)
+Each of the following blocks requires separate operator authorization. BETA-06
+closure authorizes the local documentation commit. BETA-07 has yet to start.
+
+### BETA-07A — Production infrastructure and protected release
+
+- Review the accepted application SHA, documentation-only closure, exact Git change set and current-HEAD checks. Confirm a verified hold for automatic Preview and Production. Obtain separate approval for Git integration and the protected Vercel deployment and promotion plan, including exact target and recovery artifact.
+- Verify the intended hosted Supabase project, backup, restore and rollback readiness. Reconcile the hosted migration ledger, approved digests, grants, RLS and integrity guards. With separate migration approval, apply only reviewed pending migrations in dependency order before promoting a dependent build. Verify PostgREST visibility and preserve privately owned history.
+- Review Production and Preview environment settings, secret scopes, feature flags, HTTPS origins and forwarded-header trust. Verify Cloudflare settings, the approved canonical domain and redirects, alias protection and the Vercel origin. Keep public admission, paid dispatch, Weekly generation and publication, and advanced Data Moat off while establishing the protected baseline. Protect legacy deployments and contain old Cron and paid ingress before the transition. Verify the rollback or forward-recovery procedure.
+
+### BETA-07B — Live quality and hosted acceptance
+
+- Use the protected candidate accepted in BETA-07A. Verify hosted Auth and onboarding, real email confirmation and recovery, Google OAuth, and hosted Validation consent, ownership, revocation, retention, support and kill switches for all six methods.
+- Start the landing CTA check signed out. Exercise the open admission path in a controlled hosted scope while public admission remains closed. **Join the Free Beta** must support new-user registration, and **Login** must support existing-user authentication. Confirm that closed and unavailable states preserve restrictions. Check for unexpected redirects or admission bypass. An open-state registration failure blocks public admission.
+- Before live dispatch, obtain separate approval for provider access and permitted sources, current prices, monetary and request ceilings, and retry and concurrency bounds. Run the existing bounded Scan and Discovery quality plans. Review traceable provenance, evidence sufficiency, counterevidence and quota and spending controls. Reconcile actual provider charges with the ledger. Verify controlled Weekly generation and editorial quality, including attributable sources, supporting and contradicting evidence, honest uncertainty and useful next steps.
+- Verify native desktop and mobile professional email handling, manual copy, draft wording and the intended recipient. Obtain separate authorization for one controlled inquiry and verify mailbox receipt. Local Beta acceptance establishes draft preparation.
+
+### BETA-07C — Activation and Open Beta launch
+
+- Requires protected infrastructure, hosted acceptance and the approved Weekly sources and spending envelope. Verify authenticated scheduler delivery and recovery, controlled retries and concurrency, safe holdback, and legacy deployment containment. Keep Monday 06:00 `America/Bahia` as the publication target. [Weekly hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md#hosted-transition-and-live-evaluation)
+- Obtain operator approval to publish the first real, reviewed, valid Weekly edition while admission is closed. Verify its reader, archive and Weekly-to-Scan handoff. Complete final production acceptance of Discovery, Scan, Weekly Intelligence and Validation. Obtain explicit final product owner approval before opening public admission, with recovery controls available.
