@@ -179,7 +179,7 @@ test("manual Scan UI requires evidence before authoritative acceptance", () => {
   const page = readFileSync("app/scan/page.tsx", "utf8");
   assert.match(page, /MIN_USEFUL_EVIDENCE_CHARACTERS = 20/);
   assert.match(page, /Evidence is required/);
-  assert.match(page, /disabled=\{[^\n]+\(!ownedDiscovery\?\.externalSourceCount && !evidenceFile && evidence\.trim\(\)\.length < MIN_USEFUL_EVIDENCE_CHARACTERS\)\}/);
+  assert.match(page, /disabled=\{[^\n]+\(!researchContext\?\.externalSourceCount && !evidenceFile && evidence\.trim\(\)\.length < MIN_USEFUL_EVIDENCE_CHARACTERS\)\}/);
   assert.ok(page.indexOf("Evidence is required") < page.indexOf("setLoading(true)"));
 });
 

@@ -398,7 +398,7 @@ test("direct-entry Validation is independent of Discovery, Scan and AI", async (
     ui = read("app/validation/new/page.tsx");
   assert.match(service, /user_entered/);
   assert.match(service, /else if\(input.provenance!=null\)/);
-  assert.match(repo, /if \(link\) await this.verifyUpstream/);
+  assert.match(repo, /if \(link\) \{\s+const upstream = await this.verifyUpstream/);
   assert.match(repo, /validation_create_subject/);
   assert.match(ui, /Enter my own idea/);
   // Exercise the real form handler; formatting must not determine provenance.

@@ -65,13 +65,18 @@ function ScanPageContent() {
   const searchParams = useSearchParams();
 
   const discoveryProblemId = searchParams.get("discoveryProblemId");
+  const weeklyOpportunity = searchParams.get("weeklyOpportunity");
   const hasDiscoveryLink = searchParams.has("discoveryProblemId");
-  const legacyLink = !hasDiscoveryLink &&
+  const hasWeeklyLink = searchParams.has("weeklyOpportunity");
+  const linkedContextId = hasWeeklyLink ? weeklyOpportunity : discoveryProblemId;
+  const contextType = hasWeeklyLink ? "Weekly opportunity" : "Discovery result";
+  const hasContextLink = hasWeeklyLink || hasDiscoveryLink;
+  const legacyLink = !hasContextLink &&
     ["evidence", "problemId", "problemTitle", "discoveryId"].some((name) => searchParams.has(name));
-  const [discovery, setDiscovery] = useState<{ id: string; title: string; externalSourceCount: number } | null>(null);
-  const [unavailableDiscoveryId, setUnavailableDiscoveryId] = useState<string | null>(null);
+  const [linkedContext, setLinkedContext] = useState<{ id: string; title: string; externalSourceCount: number; editionId?: string; synthetic?: boolean } | null>(null);
+  const [unavailableContextId, setUnavailableContextId] = useState<string | null>(null);
   const [processingScanId, setProcessingScanId] = useState<string | null>(null);
-  const ownedDiscovery = discovery?.id === discoveryProblemId ? discovery : null;
+  const researchContext = linkedContext?.id === linkedContextId ? linkedContext : null;
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -139,28 +144,28 @@ if (profileData) {
   }, [router]);
 
   useEffect(() => {
-    if (!userId || !discoveryProblemId) return;
+    if (!userId || !linkedContextId || (hasDiscoveryLink && hasWeeklyLink)) return;
     const controller = new AbortController();
-    const problemId = discoveryProblemId;
+    const reference = linkedContextId;
 
-    async function loadDiscovery() {
+    async function loadContext() {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session || controller.signal.aborted) return;
       try {
-        const response = await fetch(`/api/scan/workflow?discoveryProblemId=${encodeURIComponent(problemId)}`, {
+        const response = await fetch(`/api/scan/workflow?${new URLSearchParams({ [hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId"]: reference })}`, {
           headers: { Authorization: `Bearer ${session.access_token}` },
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error("Discovery unavailable");
+        if (!response.ok) throw new Error("Research context unavailable");
         const body = await response.json();
-        if (!controller.signal.aborted) setDiscovery({ ...body, id: problemId });
+        if (!controller.signal.aborted) setLinkedContext({ ...body, id: reference });
       } catch {
-        if (!controller.signal.aborted) setUnavailableDiscoveryId(problemId);
+        if (!controller.signal.aborted) setUnavailableContextId(reference);
       }
     }
-    void loadDiscovery();
+    void loadContext();
     return () => controller.abort();
-  }, [discoveryProblemId, userId]);
+  }, [hasDiscoveryLink, hasWeeklyLink, linkedContextId, userId]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -232,7 +237,7 @@ if (profileData) {
 
     const formData = new FormData();
     formData.append("intent", JSON.stringify(intent));
-    if (ownedDiscovery) formData.append("discoveryProblemId", ownedDiscovery.id);
+    if (researchContext) formData.append(hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId", researchContext.id);
 
     if (evidence.trim()) {
       formData.append("pastedEvidence", evidence.trim());
@@ -268,9 +273,9 @@ if (profileData) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!userId || (hasDiscoveryLink && !ownedDiscovery)) return;
+    if (!userId || (hasContextLink && !researchContext)) return;
 
-    if (!ownedDiscovery?.externalSourceCount && !hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
+    if (!researchContext?.externalSourceCount && !hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
       setMessage("Evidence is required. Paste at least 20 useful characters or upload a supported TXT, PDF, or DOCX file before running a Scan.");
       return;
     }
@@ -378,20 +383,27 @@ if (profileData) {
           </div>
 
           <form onSubmit={handleSubmit} className="mt-10 grid gap-6">
-            {ownedDiscovery && (
+            {researchContext && (
               <div className="rounded-xl border border-violet-500/30 p-4 text-sm text-violet-200">
-                <p className="font-semibold">Deep Scan for {ownedDiscovery.title}</p>
-                <p className="mt-1">Discovery interpretations and proposed solutions are AI context.</p>
-                <p>{ownedDiscovery.externalSourceCount
-                  ? `This Scan can use excerpts from ${ownedDiscovery.externalSourceCount} source groups. Add your own research if available.`
-                  : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>
+                <p className="font-semibold">Deep Scan for {researchContext.title}</p>
+                {researchContext.synthetic ? (
+                  <p className="mt-1">Synthetic local acceptance edition. Review these fictional excerpts in Weekly Intelligence.</p>
+                ) : (
+                  <p className="mt-1">{hasWeeklyLink ? "Scan evidence comes from the published source excerpts." : "Discovery interpretations and proposed solutions are AI context."}</p>
+                )}
+                {researchContext.editionId && (
+                  <Link className="underline" href={`/weekly?editionId=${researchContext.editionId}#weekly-evidence`}>Review Weekly source excerpts</Link>
+                )}
+                {!researchContext.synthetic && <p>{researchContext.externalSourceCount
+                  ? `This Scan can use excerpts from ${researchContext.externalSourceCount} source groups. Add your own research if available.`
+                  : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>}
               </div>
             )}
-            {hasDiscoveryLink && !ownedDiscovery && (
+            {hasContextLink && !researchContext && (
               <p role="status" className="text-sm text-gray-300">
-                {!discoveryProblemId || unavailableDiscoveryId === discoveryProblemId
-                  ? <>This Discovery result is unavailable. <Link className="underline" href="/scan">Start a new Scan</Link></>
-                  : "Loading Discovery context…"}
+                {!linkedContextId || (hasWeeklyLink && hasDiscoveryLink) || unavailableContextId === linkedContextId
+                  ? <>This {contextType} is unavailable. <Link className="underline" href="/scan">Start a new Scan</Link></>
+                  : `Loading ${contextType} context…`}
               </p>
             )}
             {legacyLink && (
@@ -405,7 +417,7 @@ if (profileData) {
               <input
                 type="text"
                 maxLength={120}
-                placeholder={ownedDiscovery?.title || "Context: Freelance designers, fitness coaches, book authors..."}
+                placeholder={researchContext?.title || "Context: Freelance designers, fitness coaches, book authors..."}
                 value={market}
                 onChange={(e) => setMarket(e.target.value)}
                 className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
@@ -539,7 +551,7 @@ if (profileData) {
 
             <button
               type="submit"
-              disabled={loading || (hasDiscoveryLink && !ownedDiscovery) || (!ownedDiscovery?.externalSourceCount && !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
+              disabled={loading || researchContext?.synthetic || (hasContextLink && !researchContext) || (!researchContext?.externalSourceCount && !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
               className="mt-4 rounded-2xl bg-violet-600 px-6 py-4 font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {getButtonText()}

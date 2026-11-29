@@ -136,7 +136,13 @@ function ScanResearchReview({ research, scanId }: { research: ScanResearch; scan
             </div>
           )) : (
             <>
-              <blockquote className="mt-2 whitespace-pre-line break-words text-gray-300">{item.excerpt}</blockquote>
+              {item.weeklySources?.length ? item.weeklySources.map((source) => (
+                <div key={source.id} className="mt-2 text-gray-300">
+                  <a className="text-cyan-300 underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                  <p>Indexed excerpt · Published {source.publishedAt || "date unknown"}</p>
+                  <blockquote>“{source.excerpt}”</blockquote>
+                </div>
+              )) : <blockquote className="mt-2 whitespace-pre-line break-words text-gray-300">{item.excerpt}</blockquote>}
               {item.excerptTruncated && <p className="mt-2 text-gray-400">Only part of the source text is shown.</p>}
             </>
           )}

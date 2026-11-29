@@ -169,12 +169,15 @@ export async function collectWeeklyExternalEvidence(input: { topics: readonly We
   return { status, observations, metrics: { providerAttemptCount: attempts, providerSuccessCount: successes, providerFailureCount: failures, providerNotConfiguredCount: missing, rawExternalResultCount: limited.length, normalizedExternalResultCount: normalized.length, deduplicatedExternalCount: observations.length, sourceDegraded } };
 }
 
-export function createWeeklySerpApiProvider(fetcher: typeof fetch = fetch): WeeklyExternalProvider {
+export function createWeeklySerpApiProvider(
+  fetcher: typeof fetch = fetch,
+  dispatch: (input: string, init: RequestInit, transport: typeof fetch) => Promise<Response> = dispatchProviderFetch,
+): WeeklyExternalProvider {
   return { name: "serpapi", configured: () => Boolean(process.env.SERPAPI_API_KEY), async search({ query, limit, signal }) {
     const params = new URLSearchParams({ engine: "google", q: query, num: String(limit), api_key: process.env.SERPAPI_API_KEY || "" });
-    const response = await dispatchProviderFetch(`https://serpapi.com/search.json?${params}`, { cache: "no-store", signal }, fetcher);
+    const response = await dispatch(`https://serpapi.com/search.json?${params}`, { cache: "no-store", signal }, fetcher);
     const body = await response.json() as { organic_results?: Array<{ title?: string; link?: string; snippet?: string; date?: string; position?: number }>; error?: string };
-    if (!response.ok) throw new Error("SerpApi request failed");
+    if (!response.ok || body.error || (body.organic_results !== undefined && !Array.isArray(body.organic_results))) throw new Error("SerpApi request failed");
     return (body.organic_results || []).map((item) => ({ provider: "serpapi", sourceType: "google_search", url: item.link || "", title: item.title, snippet: item.snippet, publishedAt: item.date, rank: item.position }));
   } };
 }

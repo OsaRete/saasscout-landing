@@ -52,10 +52,9 @@ test("sidebar behavior control and mobile drawer preserve accessible navigation"
 test("dashboard has truthful empty and partial intelligence states", () => {
   assert.match(dashboard, /No scans yet/);
   assert.match(dashboard, /No saved ideas yet/);
-  assert.match(dashboard, /Weekly market intelligence will appear here once the first report is generated/);
-  assert.match(dashboard, /Collection semantics were not stored for this report/);
-  assert.doesNotMatch(dashboard, /Strongest trend:/);
-  assert.match(dashboard, /High scores do not imply growth/);
+  assert.match(dashboard, /SaaSScout publishes market intelligence every Monday morning/);
+  assert.match(dashboard, /Latest published edition/);
+  assert.doesNotMatch(dashboard, /Strongest trend:|Average Weekly signal score/);
 });
 
 test("latest Weekly projection preserves collected-versus-used semantics", () => {

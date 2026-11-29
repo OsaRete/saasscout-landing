@@ -19,7 +19,7 @@ test("legacy accepted scan lifecycle is server-owned behind workflow endpoint", 
 
 test("successful server scan path reaches completed after Results-compatible persistence", () => {
   assert.match(orchestration, /await claimScanExecution/);
-  assert.match(orchestration, /await persistLegacyResults\(client, userId, acceptance\.scanId, workflow, input\.legacyContext, discoveryContext\)/);
+  assert.match(orchestration, /await persistLegacyResults\(client, userId, acceptance\.scanId, workflow, input\.legacyContext, discoveryContext, weeklyContext, input\.weeklyOpportunity\)/);
   assert.match(orchestration, /await finishLegacyScan\(client, acceptance\.scanId, userId, "completed"\)/);
   assert.doesNotMatch(scanPage, /status:\s*"completed"/);
 });

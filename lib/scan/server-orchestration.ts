@@ -11,13 +11,15 @@ import { recordOperationalEvent } from "../operational-events.ts";
 import { deriveSuitabilityBand } from "./solution-intelligence.ts";
 import { buildSafeScanWorkflowLog, defaultScanWorkflowDependencies, executeScanWorkflow, isScanWorkflowFailure, scanWorkflowHttpStatusForFailure, ScanWorkflowError, validateScanWorkflowIntent, type ScanWorkflowAuthorizationContext, type ScanWorkflowFailureResult, type ScanWorkflowInput, type ScanWorkflowResult } from "./workflow.ts";
 import { DiscoveryContextUnavailable, loadScanDiscoveryContext } from "./discovery-context.ts";
+import { resolveWeeklyOpportunity, WeeklyOpportunityUnavailable } from "../weekly-editorial/read.ts";
+import { parseWeeklyOpportunityRef, WEEKLY_BEATS } from "../weekly-editorial/contract.ts";
 import type { ScanResearch } from "./research-provenance.ts";
 import { buildScanRequestFingerprint, SCAN_REQUEST_FINGERPRINT_VERSION } from "./request-fingerprint.ts";
 
 export const SCAN_SERVER_ORCHESTRATION_VERSION = "scan-server-orchestration@1" as const;
 
-const ALLOWED_TOP_LEVEL = new Set(["intent", "pastedEvidence", "files", "externalSnippets", "discoverContext", "legacyContext", "discoveryProblemId"]);
-const ALLOWED_MULTIPART = new Set(["intent", "pastedEvidence", "files", "externalSnippets", "discoverContext", "legacyContext", "discoveryProblemId"]);
+const ALLOWED_TOP_LEVEL = new Set(["intent", "pastedEvidence", "files", "externalSnippets", "discoverContext", "legacyContext", "discoveryProblemId", "weeklyOpportunity"]);
+const ALLOWED_MULTIPART = new Set(["intent", "pastedEvidence", "files", "externalSnippets", "discoverContext", "legacyContext", "discoveryProblemId", "weeklyOpportunity"]);
 const ALLOWED_INTENT = new Set(["market", "niche", "audience", "region", "description"]);
 const ALLOWED_ITEM = new Set(["title", "content"]);
 const ALLOWED_LEGACY_CONTEXT = new Set(["sourceProblemTitle", "sourceProblemId", "sourceDiscoveryId"]);
@@ -39,13 +41,36 @@ function parseDiscoveryProblemId(value: unknown) {
   if (typeof value !== "string" || value.length !== 36) throw new DiscoveryContextUnavailable();
   return value;
 }
+function parseWeeklyReference(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !parseWeeklyOpportunityRef(value)) throw new WeeklyOpportunityUnavailable();
+  return value;
+}
+
+async function loadWeeklyScanContext(userId: string, reference: string, client: ReturnType<typeof createScanOrchestrationPersistenceClient>) {
+  const { editionId, key, sources, synthetic } = await resolveWeeklyOpportunity(userId, reference, client);
+  const groups = new Map<string, typeof sources>();
+  for (const source of sources) groups.set(source.origin, [...(groups.get(source.origin) ?? []), source]);
+  return {
+    title: WEEKLY_BEATS[key].label,
+    editionId,
+    synthetic,
+    externalSnippets: [...groups].map(([origin, sourceGroup]) => ({
+      title: origin,
+      content: sourceGroup.map(({ excerpt }) => excerpt).join("\n\n"),
+      sources: sourceGroup.map(({ id, title, url, excerpt, publishedAt, collectedAt }) => ({ id, title, url, excerpt, publishedAt, collectedAt })),
+    })),
+  };
+}
+
 function parseItems(value: unknown) { if (value === undefined) return undefined; if (!Array.isArray(value)) failInvalid(); return Object.freeze(value.map((item) => { if (!objectRecord(item)) failInvalid(); const record = item as Record<string, unknown>; validateKeys(record, ALLOWED_ITEM); const content = stringField(record.content, 4_000); if (!content) failInvalid(); const title = stringField(record.title, 120); return Object.freeze({ ...(title ? { title } : {}), content }); })) as readonly (ScanExternalSnippetInput | ScanDiscoverContextInput)[]; }
 function parseBoundedJson(raw: FormDataEntryValue | null) { if (raw === null) return undefined; if (typeof raw !== "string" || raw.length > 80_000) failInvalid(); try { return JSON.parse(raw); } catch { failInvalid(); } }
 
 
 export type ScanLegacyContext = Readonly<{ sourceProblemTitle?: string; sourceProblemId?: string; sourceDiscoveryId?: string }>;
-type ScanOrchestrationInput = ScanWorkflowInput & { legacyContext?: ScanLegacyContext; discoveryProblemId?: string };
+type ScanOrchestrationInput = ScanWorkflowInput & { legacyContext?: ScanLegacyContext; discoveryProblemId?: string; weeklyOpportunity?: string };
 type ScanDiscoveryContext = Awaited<ReturnType<typeof loadScanDiscoveryContext>>;
+type WeeklyScanContext = Awaited<ReturnType<typeof loadWeeklyScanContext>>;
 type ScanPersistenceClient = Pick<SupabaseClient, "from" | "rpc">;
 
 function readSupabaseConfig(env: NodeJS.ProcessEnv = process.env) { const url = env.NEXT_PUBLIC_SUPABASE_URL; const key = env.SUPABASE_SERVICE_ROLE_KEY; if (!url) throw new Error("NEXT_PUBLIC_SUPABASE_URL is missing."); if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is missing."); return { url, key }; }
@@ -58,6 +83,8 @@ async function persistLegacyResults(
   workflow: ScanWorkflowResult,
   legacyContext?: ScanLegacyContext,
   discoveryContext?: ScanDiscoveryContext,
+  weeklyContext?: WeeklyScanContext,
+  weeklyOpportunity?: string,
 ) {
   const p = workflow.problemIntelligence;
   const research: ScanResearch = {
@@ -65,14 +92,17 @@ async function persistLegacyResults(
     executionId: workflow.executionId,
     technical: workflow.technicalContext,
     evidence: workflow.reviewEvidence.map((item) => {
-      if (item.sourceKind !== "external_snippet" || !discoveryContext) return item;
+      if (item.sourceKind !== "external_snippet") return item;
       const ordinal = Number(item.evidenceId.split("-").at(-1));
-      return { ...item, discoveryCitations: discoveryContext.externalSnippets[ordinal - 1]?.citations };
+      if (weeklyContext) return { ...item, weeklySources: weeklyContext.externalSnippets[ordinal - 1]?.sources };
+      if (discoveryContext) return { ...item, discoveryCitations: discoveryContext.externalSnippets[ordinal - 1]?.citations };
+      return item;
     }),
     problemClaims: p.grounding,
     solution: workflow.solutionIntelligence,
     reliability: workflow.problemCalibration.reliabilityClassification,
     supportScore: workflow.problemCalibration.score10,
+    ...(weeklyOpportunity ? { weeklyOpportunity } : {}),
     ...(discoveryContext ? { discovery: { problemId: discoveryContext.sourceProblemId, discoveryId: discoveryContext.sourceDiscoveryId } } : {}),
   };
   const { error: analysisError } = await client.from("evidence_analysis").insert({
@@ -101,11 +131,11 @@ async function persistLegacyResults(
   const { error: opportunityError } = await client.from("opportunities").insert(rows);
   if (opportunityError) throw opportunityError;
 }
-export async function executeAcceptedScanWorkflow(input: ScanOrchestrationInput, _request: Request, user: AuthenticatedScanUser, authorization: ScanWorkflowAuthorizationContext, client = createScanOrchestrationPersistenceClient(), discoveryContext?: ScanDiscoveryContext) {
+export async function executeAcceptedScanWorkflow(input: ScanOrchestrationInput, _request: Request, user: AuthenticatedScanUser, authorization: ScanWorkflowAuthorizationContext, client = createScanOrchestrationPersistenceClient(), discoveryContext?: ScanDiscoveryContext, weeklyContext?: WeeklyScanContext) {
   const userId = user.id || "";
   const evidence = await ingestScanEvidence(input);
   if (evidence.totals.independentSourceCount === 0) throw new ScanEvidenceIngestionError("scan_evidence_empty");
-  const requestIdentity = buildScanRequestFingerprint(userId, input, discoveryContext?.sourceProblemId);
+  const requestIdentity = buildScanRequestFingerprint(userId, input, discoveryContext?.sourceProblemId, input.weeklyOpportunity);
   const acceptance = await acceptScanRequest({ market: input.intent.market ?? input.intent.niche ?? discoveryContext?.sourceProblemTitle.slice(0, 120), audience: input.intent.audience, region: input.intent.region, evidence: input.pastedEvidence }, { id: userId }, client, requestIdentity.fingerprint);
   if (!acceptance.executionClaimRequired) return { acceptance, workflow: null, claim: null } as const;
   const claim = await claimScanExecution(userId, acceptance.scanId, requestIdentity.fingerprint, client);
@@ -116,7 +146,7 @@ export async function executeAcceptedScanWorkflow(input: ScanOrchestrationInput,
       ...defaultScanWorkflowDependencies,
       ingestEvidence: async () => evidence,
     }));
-    await persistLegacyResults(client, userId, acceptance.scanId, workflow, input.legacyContext, discoveryContext);
+    await persistLegacyResults(client, userId, acceptance.scanId, workflow, input.legacyContext, discoveryContext, weeklyContext, input.weeklyOpportunity);
     await finishLegacyScan(client, acceptance.scanId, userId, "completed");
     return { acceptance, workflow, claim } as const;
   } catch (error) {
@@ -127,8 +157,8 @@ export async function executeAcceptedScanWorkflow(input: ScanOrchestrationInput,
 
 // This allowlist is a rollout/access gate only. It does not grant quota or exceptional entitlements.
 export function readScanServerOrchestrationConfig(env: NodeJS.ProcessEnv = process.env): ScanServerOrchestrationConfig { return Object.freeze({ workflowEnabled: env.SCAN_SERVER_WORKFLOW_ENABLED === "true", persistenceShadowEnabled: env.SCAN_ARTIFACT_PERSISTENCE_SHADOW_ENABLED === "true", allowedUserIds: new Set((env.SCAN_SERVER_WORKFLOW_ALLOWED_USER_IDS || "").split(",").map((v) => v.trim()).filter(Boolean)) }); }
-export function validateJsonScanOrchestrationRequest(body: unknown): ScanOrchestrationInput { if (!objectRecord(body)) failInvalid(); const record = body as Record<string, unknown>; validateKeys(record, ALLOWED_TOP_LEVEL); if (record.files !== undefined) failInvalid(); return Object.freeze({ intent: parseIntent(record.intent), pastedEvidence: stringField(record.pastedEvidence, 12_000), externalSnippets: parseItems(record.externalSnippets) as readonly ScanExternalSnippetInput[] | undefined, discoverContext: parseItems(record.discoverContext) as readonly ScanDiscoverContextInput[] | undefined, legacyContext: parseLegacyContext(record.legacyContext), discoveryProblemId: parseDiscoveryProblemId(record.discoveryProblemId) }); }
-export async function validateMultipartScanOrchestrationRequest(request: Request): Promise<ScanOrchestrationInput> { const form = await request.formData(); for (const key of form.keys()) if (!ALLOWED_MULTIPART.has(key) || FORBIDDEN_CLIENT_FIELDS.has(key)) failInvalid(); const preflight = preflightScanEvidenceMultipartFiles(form.getAll("files")); const files: ScanEvidenceFileInput[] = []; for (const file of preflight.files) files.push({ filename: file.name, mimeType: file.type, byteLength: file.size, bytes: Buffer.from(await file.arrayBuffer()) }); return Object.freeze({ intent: parseIntent(parseBoundedJson(form.get("intent")) ?? {}), pastedEvidence: stringField(form.get("pastedEvidence"), 12_000), files: Object.freeze(files), externalSnippets: parseItems(parseBoundedJson(form.get("externalSnippets"))) as readonly ScanExternalSnippetInput[] | undefined, discoverContext: parseItems(parseBoundedJson(form.get("discoverContext"))) as readonly ScanDiscoverContextInput[] | undefined, legacyContext: parseLegacyContext(parseBoundedJson(form.get("legacyContext"))), discoveryProblemId: parseDiscoveryProblemId(form.get("discoveryProblemId") ?? undefined) }); }
+export function validateJsonScanOrchestrationRequest(body: unknown): ScanOrchestrationInput { if (!objectRecord(body)) failInvalid(); const record = body as Record<string, unknown>; validateKeys(record, ALLOWED_TOP_LEVEL); if (record.files !== undefined) failInvalid(); return Object.freeze({ intent: parseIntent(record.intent), pastedEvidence: stringField(record.pastedEvidence, 12_000), externalSnippets: parseItems(record.externalSnippets) as readonly ScanExternalSnippetInput[] | undefined, discoverContext: parseItems(record.discoverContext) as readonly ScanDiscoverContextInput[] | undefined, legacyContext: parseLegacyContext(record.legacyContext), discoveryProblemId: parseDiscoveryProblemId(record.discoveryProblemId), ...(record.weeklyOpportunity === undefined ? {} : { weeklyOpportunity: parseWeeklyReference(record.weeklyOpportunity) }) }); }
+export async function validateMultipartScanOrchestrationRequest(request: Request): Promise<ScanOrchestrationInput> { const form = await request.formData(); for (const key of form.keys()) if (!ALLOWED_MULTIPART.has(key) || FORBIDDEN_CLIENT_FIELDS.has(key)) failInvalid(); const preflight = preflightScanEvidenceMultipartFiles(form.getAll("files")); const files: ScanEvidenceFileInput[] = []; for (const file of preflight.files) files.push({ filename: file.name, mimeType: file.type, byteLength: file.size, bytes: Buffer.from(await file.arrayBuffer()) }); return Object.freeze({ intent: parseIntent(parseBoundedJson(form.get("intent")) ?? {}), pastedEvidence: stringField(form.get("pastedEvidence"), 12_000), files: Object.freeze(files), externalSnippets: parseItems(parseBoundedJson(form.get("externalSnippets"))) as readonly ScanExternalSnippetInput[] | undefined, discoverContext: parseItems(parseBoundedJson(form.get("discoverContext"))) as readonly ScanDiscoverContextInput[] | undefined, legacyContext: parseLegacyContext(parseBoundedJson(form.get("legacyContext"))), discoveryProblemId: parseDiscoveryProblemId(form.get("discoveryProblemId") ?? undefined), ...(form.has("weeklyOpportunity") ? { weeklyOpportunity: parseWeeklyReference(form.get("weeklyOpportunity")) } : {}) }); }
 export function authorizeScanOrchestration(user: AuthenticatedScanUser | null, config: Pick<ScanServerOrchestrationConfig, "allowedUserIds">, verifiedBetaAccount = false): ScanWorkflowAuthorizationContext | null {
   if (user?.id && verifiedBetaAccount) return Object.freeze({ authenticated: true, authorizationMode: "eligible_plan" });
   if (user?.id && config.allowedUserIds.has(user.id)) return Object.freeze({ authenticated: true, authorizationMode: "internal_user" });
@@ -154,12 +184,26 @@ export async function runScanServerOrchestration(request: Request, config: ScanS
     const contentType = request.headers.get("content-type") || "";
     const submitted = contentType.includes("multipart/form-data") ? await validateMultipartScanOrchestrationRequest(request) : validateJsonScanOrchestrationRequest(await request.json());
     // Legacy clients cannot supply Discovery ownership or claim public-source provenance.
-    if (submitted.legacyContext || submitted.externalSnippets) failInvalid();
+    if (submitted.legacyContext || submitted.externalSnippets || (submitted.discoveryProblemId && submitted.weeklyOpportunity)) failInvalid();
     const client = createScanOrchestrationPersistenceClient();
     const discovery = submitted.discoveryProblemId
       ? await loadScanDiscoveryContext(client, user.id, submitted.discoveryProblemId)
       : undefined;
-    const input = discovery ? {
+    const weekly = submitted.weeklyOpportunity
+      ? await loadWeeklyScanContext(user.id, submitted.weeklyOpportunity, client)
+      : undefined;
+    if (weekly?.synthetic) {
+      return Response.json({ success: false, error: {
+        code: "scan_synthetic_weekly",
+        message: "Synthetic Weekly editions are available for review only.",
+      } }, { status: 422 });
+    }
+    const input = weekly ? {
+      ...submitted,
+      intent: Object.keys(submitted.intent).length ? submitted.intent : { market: weekly.title },
+      externalSnippets: weekly.externalSnippets,
+      discoverContext: undefined,
+    } : discovery ? {
       ...submitted,
       intent: Object.keys(submitted.intent).length ? submitted.intent : { description: "Review the original excerpts from the Discovery result." },
       legacyContext: discovery,
@@ -177,13 +221,14 @@ export async function runScanServerOrchestration(request: Request, config: ScanS
     validateScanWorkflowIntent(input.intent);
     const workflowStartedAt = Date.now();
     await recordOperationalEvent({ workflow: "scan", eventType: "started", status: "started", userId: user.id || null, safeMetadata: { provider: "openrouter" } });
-    const { acceptance, workflow: result } = await executeAcceptedScanWorkflow(input, request, user, authorization, client, discovery);
+    const { acceptance, workflow: result } = await executeAcceptedScanWorkflow(input, request, user, authorization, client, discovery, weekly);
     if (!result) return scanNotExecutedResponse(acceptance);
     await persistScanOrchestrationArtifacts({ enabled: config.persistenceShadowEnabled, user: user as AuthenticatedScanUser, completedWorkflow: result });
     console.info("Scan workflow", buildSafeScanWorkflowLog({ event:"scan_workflow_completed", result }));
     await recordOperationalEvent({ workflow: "scan", eventType: "completed", status: "completed", userId: user.id || null, durationMs: Date.now() - workflowStartedAt, safeMetadata: { scanId: acceptance.scanId, provider: "openrouter", sourcesProcessed: result.evidence.sourceCount } });
     return Response.json(mapScanOrchestrationSuccessResponse(result, acceptance.scanId));
   } catch (error) {
+    if (error instanceof WeeklyOpportunityUnavailable) return Response.json({ success: false, error: { code: "scan_weekly_unavailable", message: error.message } }, { status: 404 });
     if (error instanceof DiscoveryContextUnavailable) return Response.json({ success: false, error: { code: "scan_discovery_unavailable", message: error.message } }, { status: 404 });
     if (error instanceof ProviderBudgetError) return Response.json({ success: false, error: { code: "scan_budget_unavailable", message: error.message } }, { status: error.status });
     if (error instanceof ScanWorkflowError) {
@@ -201,7 +246,17 @@ export async function runScanServerOrchestration(request: Request, config: ScanS
 export async function getScanDiscoveryContext(request: Request) {
   try {
     const user = await requireUser(request);
-    const problemId = new URL(request.url).searchParams.get("discoveryProblemId") ?? "";
+    const params = new URL(request.url).searchParams;
+    const weeklyRef = params.get("weeklyOpportunity");
+    if (weeklyRef !== null) {
+      if (params.has("discoveryProblemId")) throw new WeeklyOpportunityUnavailable();
+      const context = await loadWeeklyScanContext(user.id, weeklyRef, createScanOrchestrationPersistenceClient());
+      return Response.json({
+        title: context.title, editionId: context.editionId, synthetic: context.synthetic, externalSourceCount: context.externalSnippets.length,
+      },
+        { headers: { "Cache-Control": "private, no-store" } });
+    }
+    const problemId = params.get("discoveryProblemId") ?? "";
     const context = await loadScanDiscoveryContext(createScanOrchestrationPersistenceClient(), user.id, problemId);
     return Response.json({
       title: context.sourceProblemTitle,
@@ -209,7 +264,7 @@ export async function getScanDiscoveryContext(request: Request) {
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof AuthError) return Response.json({ error: "Unauthorized" }, { status: error.status });
-    if (error instanceof DiscoveryContextUnavailable) return Response.json({ error: error.message }, { status: 404 });
+    if (error instanceof WeeklyOpportunityUnavailable || error instanceof DiscoveryContextUnavailable) return Response.json({ error: error.message }, { status: 404 });
     return Response.json({ error: "Could not load this Discovery result." }, { status: 500 });
   }
 }

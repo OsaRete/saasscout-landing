@@ -403,3 +403,22 @@ inconclusive outcome when appropriate. Fail the run for an invented quote,
 unsupported factual market claim, private-context leak, or request-budget
 overrun. Compare before and after outputs with the same fixtures and retain
 the reviewer notes. Mocked cases establish the contract behavior only.
+
+## BETA-05 centralized Weekly Intelligence
+
+The centralized edition contract supersedes the per-founder Weekly generation
+and schedule described in earlier acceptance sections. One published edition
+is shared by eligible readers, including the owner administrator. The editor
+uses an approved public-source allowlist and previously published editorial
+history. Existing private reports remain owner-scoped.
+
+Apply the reviewed BETA-05 migration before deploying its reader. Keep old
+scheduler ingress and spending contained during the transition. Follow the
+[Weekly migration checkpoint and hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md)
+for release switches, Monday schedules, source review, capacity, recovery and
+BETA-07 live evaluation. The [migration checkpoint](./BETA05_MIGRATION_CHECKPOINT.md)
+records the exact revised digest, active-local backup and paginated archive.
+The [technical acceptance report](./BETA05_FINAL_CLOSURE.md) records local
+reader verification and the protected demonstration cleanup procedure.
+Keep hosted public admission closed until the first real edition is reviewed
+and published under BETA-07.

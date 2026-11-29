@@ -41,7 +41,7 @@ function providerFor(url: URL): Provider {
   throw new ProviderBudgetError();
 }
 
-function validateEnvelope(provider: Provider, url: URL, init?: RequestInit): void {
+export function validateProviderEnvelope(provider: Provider, url: URL, init?: RequestInit): void {
   if (provider === "openrouter") {
     if (typeof init?.body !== "string" || Buffer.byteLength(init.body) > 131_072) throw new ProviderBudgetError();
     const body = JSON.parse(init.body);
@@ -63,7 +63,7 @@ export async function dispatchProviderFetch(input: string | URL | Request, init:
   if (!scope || !scope.userId || !scope.requestId || (scope.workflow === "weekly" && scope.requestId === "unclaimed") || input instanceof Request) throw new ProviderBudgetError();
   const url = new URL(String(input));
   const provider = providerFor(url);
-  validateEnvelope(provider, url, init);
+  validateProviderEnvelope(provider, url, init);
   const ordinal = (scope.counters[provider] ?? 0) + 1;
   scope.counters[provider] = ordinal;
   const preReserved = scope.workflow === "scan";
@@ -77,6 +77,15 @@ export async function dispatchProviderFetch(input: string | URL | Request, init:
   };
   if (!preReserved) await rpc("application_reserve_provider", { p_slots: 1 });
   await rpc("application_dispatch_provider", { p_slot: preReserved ? ordinal : 1 });
+  return fetchClaimedProvider(input, init, transport, () => rpc("application_finish_provider", { p_slot: preReserved ? ordinal : 1 }));
+}
+
+export async function fetchClaimedProvider(
+  input: string | URL,
+  init: RequestInit | undefined,
+  transport: typeof fetch,
+  finish: () => Promise<void>,
+): Promise<Response> {
   // Claim is already committed. Transport/body failures intentionally retain both
   // usage and the active slot, since remote processing may still be running.
   const response = await transport(input, { ...init, redirect: "error", signal: init?.signal
@@ -94,6 +103,6 @@ export async function dispatchProviderFetch(input: string | URL | Request, init:
   const bytes = Buffer.concat(chunks);
   // HTTP errors can leave upstream execution uncertain. Retain their active slot
   // as well as their charge. Only a complete successful response settles concurrency.
-  if (response.ok) await rpc("application_finish_provider", { p_slot: preReserved ? ordinal : 1 });
+  if (response.ok) await finish();
   return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
 }

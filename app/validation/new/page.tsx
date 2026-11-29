@@ -63,7 +63,7 @@ export default function NewValidation() {
     ).then((context) => {
       if (!controller.signal.aborted) setSourceContext(context);
     }).catch(() => {
-      if (!controller.signal.aborted) setSourceError("The source could not be loaded. Check that it belongs to your account.");
+      if (!controller.signal.aborted) setSourceError("The source could not be loaded. Check that the reference is available to your account.");
     });
     return () => controller.abort();
   }, [sourceSeeded, seeded, seededId]);
@@ -147,7 +147,7 @@ export default function NewValidation() {
           >
             <strong>Use SaaSScout context</strong>
             <p className="mt-2 text-sm text-slate-400">
-              Reference an item you already own.
+              Use your research or a published Weekly opportunity.
             </p>
           </button>
         </div>
@@ -194,8 +194,8 @@ export default function NewValidation() {
                 </SelectInput>
               </Field>
               <Field
-                label="Owned source reference"
-                helper="Use a saved idea, opportunity, Scan, or Discovery result that belongs to your account."
+                label="Source reference"
+                helper="Enter an owned research reference or a published Weekly opportunity reference."
               >
                 <TextInput
                   required

@@ -508,3 +508,18 @@ Operational metadata must remain intentionally small and safe. It may store boun
 ### Future evolution
 
 Future observability vendors, dashboards, alerting, queues, request-correlation frameworks, and aggregate analytics can be added later if Beta evidence proves they are necessary. They should remain separate from this minimal operational support layer and must continue to protect prompts, AI responses, raw evidence, secrets, and user content.
+
+## Open Beta shared Weekly publication
+
+Weekly Intelligence uses a system-owned editorial edition keyed by the
+America/Bahia Monday date. The publication projection requires persisted
+Beta admission and the Weekly reader entitlement. It exposes only the
+immutable published content. A scheduler-authenticated workflow prepares
+and publishes through fenced, narrowly scoped operations. Its spending
+counts against the shared provider ledger and the Weekly sublimits.
+
+Approved public-source excerpts and earlier published editorial editions
+provide the evidence boundary. Private founder retrieval, owner-scoped
+Weekly history, Validation and advanced Knowledge Evolution remain outside
+editorial generation. The former runtime owner-period claim is revoked.
+See the [implementation and operations contract](./BETA05_WEEKLY_INTELLIGENCE.md).

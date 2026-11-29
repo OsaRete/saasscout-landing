@@ -104,10 +104,14 @@ test("source-search keys require UUID v4 and ignore authority headers",()=>{
   assert.equal(spendingRequestId(new Request('http://local',{headers:{'idempotency-key':'ABCDEFAB-1234-4234-8234-123456789ABC'}})),'abcdefab-1234-4234-8234-123456789abc');
 });
 test("every production SDK constructor has explicit no-retry guarded transport",()=>{
-  for(const file of ['lib/scan/problem-intelligence-service.ts','lib/intelligence/discover-opportunities-workflow.ts','app/api/weekly-intelligence/route.ts','lib/validation/intelligence/service.ts','lib/validation/design-assistant/service.ts']) {
+  for(const file of ['lib/scan/problem-intelligence-service.ts','lib/intelligence/discover-opportunities-workflow.ts','lib/validation/intelligence/service.ts','lib/validation/design-assistant/service.ts']) {
     const source=readFileSync(file,'utf8');
     assert.match(source,/new OpenAI\(\{\s*maxRetries: 0,\s*fetch: budgetedProviderFetch,/);
   }
+  const editorial = readFileSync("lib/weekly-editorial/generation.ts", "utf8");
+  assert.match(editorial, /weekly_editorial_dispatch[\s\S]*fetchClaimedProvider\(input, init, transport/);
+  assert.match(editorial, /weekly_editorial_finish/);
+  assert.doesNotMatch(editorial, /new OpenAI|\.retry\(/);
 });
 
 test("collect-sources actual route meters four searches and rejects replay before a fifth dispatch",async(t)=>{

@@ -207,13 +207,11 @@ test("invalid evidence references are diagnosed but never retried", async () => 
   assert.equal(modelCalls, 1);
 });
 
-test("safe diagnostics contract is wired through cron and the Vercel schedule", () => {
-  const cronRoute = readFileSync("app/api/cron/route.ts", "utf8");
-  const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
-
-  assert.match(cronRoute, /runWeeklyGenerationForUser\(user\.user_id, period, \{ weeklyExecutionId, entryPath: "cron" \}\)/);
-  assert.equal(vercel.crons[0].path, "/api/cron");
-  assert.equal(vercel.crons[0].schedule, "0 8 * * 1");
+test("safe diagnostics contract is wired through scheduler phases", () => {
+  const cron = readFileSync("app/api/cron/route.ts", "utf8");
+  assert.match(cron, /phase === "status"[\s\S]*weeklyOperationalStatus/);
+  assert.match(cron, /const status = \["configuration_missing", "budget", "research", "model", "quality", "storage", "claim_expired"\]/);
+  assert.doesNotMatch(cron, /\.message|prompts|sourceContents/);
 });
 
 test("weekly execution ids are stable safe identifiers", () => {

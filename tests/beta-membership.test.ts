@@ -156,73 +156,40 @@ test("Weekly cron rejects unauthorized requests before privileged or provider wo
   assert.equal(privilegedWork.mock.callCount(), 0);
 });
 
-test("Weekly cron requires a separate explicit opt-in before selecting recipients", async (t) => {
-  const previousSecret = process.env.CRON_SECRET;
-  const previousEnabled = process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED;
+test("Weekly cron requires a separate exact opt-in before claiming a system edition", async (t) => {
+  for (const key of ["CRON_SECRET", "WEEKLY_SCHEDULED_GENERATION_ENABLED"]) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
   process.env.CRON_SECRET = "synthetic-cron-secret";
-  t.after(() => {
-    if (previousSecret === undefined) delete process.env.CRON_SECRET;
-    else process.env.CRON_SECRET = previousSecret;
-    if (previousEnabled === undefined) delete process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED;
-    else process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = previousEnabled;
-  });
-  const { AuthError } = validationTestModule("app/api/_utils/auth.ts") as {
-    AuthError: new (message: string, status: number) => Error;
-  };
-  const generate = t.mock.fn(async (userId: string) => {
-    if (userId === "a") throw new AuthError("Denied", 403);
-    return { problems: [], sourceCounts: {} };
-  });
-  const selectRecipients = t.mock.fn(async (after?: string) => ({
-    data: after === undefined ? [{ user_id: "a" }] : after === "a" ? [{ user_id: "b" }] : [],
-    error: null,
-  }));
+  const prepare = t.mock.fn(async () => "ready");
+  const configure = t.mock.fn(() => ({}));
   const { GET } = validationTestModule("app/api/cron/route.ts", (specifier) => {
-    if (specifier === "@supabase/supabase-js") {
-      return {
-        createClient: () => ({
-          from: () => ({
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit: () => ({
-                    then: (resolve: (value: unknown) => void) => selectRecipients().then(resolve),
-                    gt: (_column: string, lastUserId: string) => selectRecipients(lastUserId),
-                  }),
-                }),
-              }),
-            }),
-          }),
-        }),
-      };
-    }
-    if (specifier === "../_utils/auth") return { AuthError };
-    if (specifier === "../weekly-intelligence/route") return { runWeeklyGenerationForUser: generate };
+    if (specifier === "@/lib/supabase/server-admin") return { createSupabaseAdminClient: configure };
+    if (specifier === "@/lib/weekly-editorial/generation") return { prepareWeeklyEdition: prepare };
+    if (specifier === "@/lib/weekly-editorial/period") return { weeklyCalendar: () => ({ canPrepare: true, publicationDue: false, period: "2026-11-30" }) };
     return undefined;
   }) as { GET(request: Request): Promise<Response> };
-  const invoke = () => GET(new Request("http://local.test/api/cron", {
+  const invoke = (phase = "prepare") => GET(new Request("http://local.test/api/cron?phase=" + phase, {
     headers: { Authorization: "Bearer synthetic-cron-secret" },
   }));
 
-  delete process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED;
-  assert.equal((await (await invoke()).json()).code, "weekly_schedule_disabled");
-  process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = "1";
-  assert.equal((await (await invoke()).json()).code, "weekly_schedule_disabled");
-  assert.equal(selectRecipients.mock.callCount(), 0);
-
+  for (const value of [undefined, "1", "TRUE"]) {
+    if (value === undefined) delete process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED;
+    else process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = value;
+    assert.equal((await (await invoke()).json()).code, "weekly_schedule_disabled_or_outside_window");
+  }
+  assert.equal(configure.mock.callCount(), 0);
+  assert.equal(prepare.mock.callCount(), 0);
   process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = "true";
-  const active = await invoke();
-  assert.equal(active.status, 200);
-  const result = await active.json();
-  assert.equal(result.configured_recipient_count, 2);
-  assert.equal(result.eligible_recipient_count, 1);
-  assert.equal(result.succeeded_count, 1);
-  assert.equal(result.failed_count, 0);
-  assert.deepEqual(selectRecipients.mock.calls.map((call) => call.arguments[0]), [undefined, "a", "b"]);
-  assert.deepEqual(generate.mock.calls.map((call) => call.arguments[0]).sort(), ["a", "b"]);
+  assert.equal((await invoke("prepare&founderId=forged")).status, 400);
+  assert.equal(prepare.mock.callCount(), 0);
+  assert.equal((await (await invoke()).json()).preparation, "ready");
+  assert.equal(configure.mock.callCount(), 1);
+  assert.equal(prepare.mock.callCount(), 1);
 });
 
-test("scheduled membership uses the same persisted predicate and denies revoked users", async () => {
+test("shared reader membership uses the persisted predicate and denies revoked users", async () => {
   const { requireBetaMember } = validationTestModule("lib/auth/beta-membership.ts") as {
     requireBetaMember(id: string, client: unknown): Promise<void>;
   };
@@ -235,7 +202,7 @@ test("scheduled membership uses the same persisted predicate and denies revoked 
   admitted = false;
   await assert.rejects(requireBetaMember("owner-a", client), { status: 403 });
   assert.deepEqual(calls, Array(2).fill(["application_beta_member", { p_user_id: "owner-a" }]));
-  assert.match(readFileSync("app/api/weekly-intelligence/route.ts", "utf8"), /await requireBetaMember\(userId\);\s+return withProviderBudget\(\{ userId, workflow: "weekly", requestId: "unclaimed" \}, \(\) => runAuthoritativeWeeklyGenerationForUser/);
+  assert.match(readFileSync("app/api/weekly-intelligence/route.ts", "utf8"), /await requireUser\(req\)/);
 });
 
 test("x-search retains its Production 404 and denies non-member development calls", async (t) => {

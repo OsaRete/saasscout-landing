@@ -210,7 +210,6 @@ function harness(t: TestContext, failedTable?: string) {
 
   return {
     post: route.POST as (req: Request) => Promise<Response>,
-    generateWeekly: weeklyRoute.runWeeklyGenerationForUser as (ownerId: string, weeklyPeriod: typeof period) => Promise<{ run: Record<string, unknown>; problems: Record<string, unknown>[]; reused: boolean }>,
     getWeekly: weeklyRoute.GET as (req: Request) => Promise<Response>,
     prompts, reads, writes, snapshots, authCalls: () => authCalls,
   };
@@ -259,36 +258,18 @@ for (const [index, token] of ["token-a", "token-b"].entries()) {
   });
 }
 
-test("Weekly generation and report routes isolate the same private marker across two founders", async (t) => {
+test("the shared reader does not expose legacy owner or archived report IDs", async (t) => {
   const h = harness(t);
-  const a = await h.generateWeekly(ownerA, period);
-  const b = await h.generateWeekly(ownerB, period);
-  assert.equal(h.prompts.length, 2);
-  assert.match(h.prompts[0], new RegExp(privateMarker));
-  assert.match(h.prompts[1], /Independent owner research/);
-  assert.doesNotMatch(h.prompts[1], new RegExp(`${privateMarker}|${legacyMarker}`));
-  assert.match(JSON.stringify([a.run, a.problems]), new RegExp(privateMarker));
-  assert.doesNotMatch(JSON.stringify([b.run, b.problems]), new RegExp(`${privateMarker}|${legacyMarker}`));
-  assert.equal(a.problems[0].run_id, a.run.id);
-  assert.equal(b.problems[0].run_id, b.run.id);
-  assert.ok(h.reads.every((read) => read.table !== "problem_intelligence"));
-  assert.ok(h.writes.every((write) => write.table !== "problem_intelligence"));
-  const reused = await h.generateWeekly(ownerA, period);
-  assert.equal(reused.reused, true);
-  assert.match(JSON.stringify(reused.problems), new RegExp(privateMarker));
-  assert.equal(h.prompts.length, 2, "reuse must not call the provider");
-
-  const project = (token: string, id?: unknown) => h.getWeekly(new Request(`https://app.test/api/weekly-intelligence${id ? `?runId=${id}` : ""}`, { headers: { Authorization: `Bearer ${token}` } }));
-  const ownHistory = await project("token-a", a.run.id);
-  assert.equal(ownHistory.status, 200);
-  assert.match(await ownHistory.text(), new RegExp(privateMarker));
-  assert.equal((await project("token-b", a.run.id)).status, 404);
-  assert.equal((await project("token-b", "legacy-0")).status, 404);
-  const bHistory = await project("token-b");
-  assert.equal(bHistory.status, 200);
-  const history = await bHistory.text();
-  assert.match(history, /Independent owner research/);
-  assert.doesNotMatch(history, new RegExp(`${privateMarker}|${legacyMarker}`));
+  for (const token of ["token-a", "token-b"]) {
+    const response = await h.getWeekly(new Request("https://app.test/api/weekly-intelligence?runId=legacy-0", {
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(await response.text(), new RegExp(`${privateMarker}|${legacyMarker}`));
+  }
+  assert.deepEqual(h.reads, []);
+  assert.deepEqual(h.writes, []);
+  assert.deepEqual(h.prompts, []);
 });
 
 for (const authorization of [undefined, "Bearer ", "Bearer invalid-token"]) {

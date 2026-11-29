@@ -67,8 +67,13 @@ function canonicalUrl(value: string | null) {
   }
 }
 
-function normalizedSnippet(text: string) {
+export function normalizePublicExcerpt(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+export function publicExcerptsShareCoverage(previous: string, current: string) {
+  return previous === current || (Math.min(previous.length, current.length) >= 60 &&
+    (previous.includes(current) || current.includes(previous)));
 }
 
 export function prepareDiscoveryEvidence(sources: readonly DiscoverySource[]): DiscoveryEvidenceSource[] {
@@ -79,13 +84,11 @@ export function prepareDiscoveryEvidence(sources: readonly DiscoverySource[]): D
     if (source.source_type === "data_moat") continue;
     const url = canonicalUrl(source.url);
     const snippet = typeof source.snippet === "string" ? source.snippet.trim().slice(0, 4000) : "";
-    const text = normalizedSnippet(snippet);
+    const text = normalizePublicExcerpt(snippet);
     if (!url || text.length < 20) continue;
 
     const key = `${url.hostname.replace(/^www\./, "")}${url.pathname.replace(/\/$/, "")}${url.search}`;
-    const copies = excerpts.filter((previous) => previous.text === text ||
-      (Math.min(previous.text.length, text.length) >= 60 &&
-        (previous.text.includes(text) || text.includes(previous.text))));
+    const copies = excerpts.filter((previous) => publicExcerptsShareCoverage(previous.text, text));
     const urlGroup = groupsByUrl.get(key);
     const group = urlGroup ?? copies[0]?.group ?? `source-${prepared.length + 1}`;
     const mergedGroups = new Set(copies.map((copy) => copy.group));

@@ -3,6 +3,8 @@ import { admittedValidationFamilies, assertValidationOperation, assertValidation
 import { ownedValidationVersion, ownedValidationExperiment, ownedValidationSession } from "./resource-policy";
 import type { SupabaseAdminClient } from "@/lib/supabase/server-admin";
 import { ValidationServerError } from "./contracts";
+import { resolveWeeklyOpportunity, WeeklyOpportunityUnavailable } from "../../weekly-editorial/read.ts";
+import { WEEKLY_BEATS } from "../../weekly-editorial/contract.ts";
 import { classifyOwnedLookup } from "./owned-lookup";
 
 type Row = Record<string, unknown>;
@@ -58,6 +60,21 @@ export class ValidationRepository {
     return {subject,links:links.data??[],hypotheses:hypothesisRows,experiments:experimentRows,participant_count:participants.count??0,participants:participants.data??[],observations:observations.data??[],classifications:childClassifications.data??[],interview_plans:interviewPlans.data??[],interview_sessions:interviewSessions.data??[],survey_plans:surveyPlans.data??[],survey_publications:surveyPublications.data??[]};
   }
   async verifyUpstream(ownerId: string, type: string, id: string) {
+    if (type === "weekly" && id.includes(":")) {
+      try {
+        const { key, opportunity, synthetic } = await resolveWeeklyOpportunity(ownerId, id, this.db);
+        return {
+          label: WEEKLY_BEATS[key].label,
+          description: synthetic
+            ? `Synthetic local acceptance edition. Editorial hypothesis for private validation. ${opportunity.problem}`
+            : `Editorial hypothesis for private validation. ${opportunity.problem}`,
+          ...(synthetic ? { synthetic: true } : {}),
+        };
+      } catch (error) {
+        if (error instanceof WeeklyOpportunityUnavailable) throw new ValidationServerError(404, "not_found", "Weekly opportunity not found.");
+        throw new ValidationServerError(503, "validation_owned_lookup_failed", "Research context is temporarily unavailable.");
+      }
+    }
     const sources = new Map([
       ["saved_idea", ["saved_ideas", "opportunity_id"]],
       ["opportunity", ["opportunities", "label:title,description:pain"]],
@@ -88,8 +105,13 @@ export class ValidationRepository {
       description: typeof context.description === "string" ? context.description.slice(0, 4000) : "",
     };
   }
-  async createSubject(ownerId: string, row: Row, link?: Row) {assertValidationOperation("subject.create","POST"); if (link) await this.verifyUpstream(ownerId, String(link.source_type), String(link.source_row_id)); const { data, error } = await this.db.rpc("validation_create_subject", { p_owner_id: ownerId, p_creation_origin: row.creation_origin, p_label: row.label, p_context_snapshot: row.context_snapshot, p_source_type: link?.source_type ?? null, p_source_row_id: link?.source_row_id ?? null, p_source_version: link?.source_version ?? null, p_link_context_snapshot: link?.context_snapshot ?? {} }); if (error || !data) safe(error, new ValidationServerError(409,"constraint_conflict","Could not create validation subject.")); return data as Row; }
-  async addSubjectLink(ownerId: string, subjectId: string, row: Row) {assertValidationOperation("subject.link","POST"); await this.owned("validation_subjects",ownerId,subjectId,"id"); await this.verifyUpstream(ownerId,String(row.source_type),String(row.source_row_id)); const { data,error }=await this.db.from("validation_subject_links").upsert([{...row,owner_id:ownerId,subject_id:subjectId}],{onConflict:"owner_id,subject_id,source_type,source_row_id,link_role",ignoreDuplicates:true}).select("id,subject_id,source_type,source_row_id,source_version,link_role,context_snapshot,created_at").single(); if(error||!data) safe(error,new ValidationServerError(409,"constraint_conflict","Could not add subject link.")); return data; }
+  async createSubject(ownerId: string, row: Row, link?: Row) {assertValidationOperation("subject.create","POST"); if (link) {
+    const upstream = await this.verifyUpstream(ownerId, String(link.source_type), String(link.source_row_id));
+    if (link.source_type === "weekly" && String(link.source_row_id).includes(":")) link = { ...link, source_version: "weekly-editorial@1", context_snapshot: upstream };
+  } const { data, error } = await this.db.rpc("validation_create_subject", { p_owner_id: ownerId, p_creation_origin: row.creation_origin, p_label: row.label, p_context_snapshot: row.context_snapshot, p_source_type: link?.source_type ?? null, p_source_row_id: link?.source_row_id ?? null, p_source_version: link?.source_version ?? null, p_link_context_snapshot: link?.context_snapshot ?? {} }); if (error || !data) safe(error, new ValidationServerError(409,"constraint_conflict","Could not create validation subject.")); return data as Row; }
+  async addSubjectLink(ownerId: string, subjectId: string, row: Row) {assertValidationOperation("subject.link","POST"); await this.owned("validation_subjects",ownerId,subjectId,"id"); const upstream = await this.verifyUpstream(ownerId,String(row.source_type),String(row.source_row_id));
+  if (row.source_type === "weekly" && String(row.source_row_id).includes(":")) row = { ...row, source_version: "weekly-editorial@1", context_snapshot: upstream };
+  const { data,error }=await this.db.from("validation_subject_links").upsert([{...row,owner_id:ownerId,subject_id:subjectId}],{onConflict:"owner_id,subject_id,source_type,source_row_id,link_role",ignoreDuplicates:true}).select("id,subject_id,source_type,source_row_id,source_version,link_role,context_snapshot,created_at").single(); if(error||!data) safe(error,new ValidationServerError(409,"constraint_conflict","Could not add subject link.")); return data; }
   async createHypothesis(ownerId:string, subjectId:string, version:Row) {assertValidationOperation("hypothesis.create","POST"); await this.owned("validation_subjects",ownerId,subjectId,"id"); const {data,error}=await this.db.rpc("validation_create_hypothesis",{p_owner_id:ownerId,p_subject_id:subjectId,...version}); if(error||!data) safe(error,new ValidationServerError(409,"version_conflict","Could not create hypothesis.")); return data; }
   async createHypothesisVersion(ownerId:string,hypothesisId:string,version:Row){assertValidationOperation("hypothesis.version","POST"); await this.owned("validation_hypotheses",ownerId,hypothesisId,"id"); const {data,error}=await this.db.rpc("validation_append_hypothesis_version",{p_owner_id:ownerId,p_hypothesis_id:hypothesisId,...version}); if(error||!data) safe(error,new ValidationServerError(409,"version_conflict","Could not append hypothesis version.")); return data; }
   async createExperiment(ownerId:string,subjectId:string,version:Row){assertValidationOperation("experiment.create","POST");assertValidationFamily(version.p_family); await this.owned("validation_subjects",ownerId,subjectId,"id"); const hv=await this.owned("validation_hypothesis_versions",ownerId,String(version.p_hypothesis_version_id),"id,subject_id"); if(hv.subject_id!==subjectId) throw new ValidationServerError(404,"not_found","Validation resource not found."); const {data,error}=await this.db.rpc("validation_create_experiment",{p_owner_id:ownerId,p_subject_id:subjectId,...version}); if(error||!data)safe(error,new ValidationServerError(409,"version_conflict","Could not create experiment.")); return data; }

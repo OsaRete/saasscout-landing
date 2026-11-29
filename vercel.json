@@ -8,8 +8,16 @@
     },
     "crons": [
       {
-        "path": "/api/cron",
-        "schedule": "0 8 * * 1"
+        "path": "/api/cron?phase=prepare",
+        "schedule": "0 7 * * 1"
+      },
+      {
+        "path": "/api/cron?phase=publish",
+        "schedule": "0 9 * * 1"
+      },
+      {
+        "path": "/api/cron?phase=reconcile",
+        "schedule": "0 10 * * 1"
       }
     ]
   }

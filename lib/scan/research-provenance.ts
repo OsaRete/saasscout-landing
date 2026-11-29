@@ -13,14 +13,17 @@ export type ScanReviewEvidence = Readonly<{
   ingestedAt: string;
 }>;
 
+type WeeklyScanSource = { id: string; title: string; url: string; excerpt: string; publishedAt: string | null; collectedAt: string };
+
 export type ScanResearch = {
   version: "scan-research@1";
   executionId: string;
   technical: ScanWorkflowTechnicalContext;
-  evidence: readonly (ScanReviewEvidence & { discoveryCitations?: readonly DiscoveryCitation[] })[];
+  evidence: readonly (ScanReviewEvidence & { discoveryCitations?: readonly DiscoveryCitation[]; weeklySources?: readonly WeeklyScanSource[] })[];
   problemClaims: AnalyzeEvidenceGrounding;
   solution: ScanWorkflowResult["solutionIntelligence"];
   reliability: ScanCalibratedScore["reliabilityClassification"];
   supportScore: number;
+  weeklyOpportunity?: string;
   discovery?: { problemId: string; discoveryId: string };
 };
