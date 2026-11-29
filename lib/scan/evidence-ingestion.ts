@@ -54,6 +54,9 @@ function extractLiteralPdfTextFallback(buffer: Buffer) {
 }
 const defaultExtractors: ScanEvidenceExtractors = { async extractPdf(buffer) { try { const result = await pdfParse(buffer); const text = String(result.text || "").trim(); if (text) return text; } catch { const fallback = extractLiteralPdfTextFallback(buffer); if (fallback) return fallback; throw new ScanEvidenceIngestionError("scan_evidence_extraction_failed"); } const fallback = extractLiteralPdfTextFallback(buffer); if (fallback) return fallback; return ""; }, async extractDocx(buffer) { const result = await mammoth.extractRawText({ buffer }); return String(result.value || ""); } };
 export function normalizeScanEvidenceContent(text: string, maxCharacters = Number.MAX_SAFE_INTEGER) { const originalCharacterCount = text.length; let removedControlCharacterCount = 0; let normalized = text.normalize("NFC").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, () => { removedControlCharacterCount += 1; return ""; }).replace(/[\t ]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim(); const truncated = normalized.length > maxCharacters; if (truncated) normalized = normalized.slice(0, maxCharacters).trim(); return Object.freeze({ normalizedContent: normalized, originalCharacterCount, normalizedCharacterCount: normalized.length, removedControlCharacterCount, truncated }); }
+export function scanEvidenceContentKey(normalizedContent: string) {
+  return normalizedContent.replace(/\s+/g, " ").toLowerCase();
+}
 export function hashScanEvidence(sourceKind: ScanEvidenceSourceKind, normalizedContent: string, metadata: { mimeType?: string } = {}) { return `sha256:${createHash("sha256").update(JSON.stringify({ version: SCAN_EVIDENCE_INGESTION_VERSION, sourceKind, mimeType: metadata.mimeType ?? null, normalizedContent })).digest("hex")}`; }
 function id(kind: ScanEvidenceSourceKind, ordinal: number) { return `${PREFIX[kind]}-${String(ordinal).padStart(3,"0")}`; }
 export function sanitizeScanEvidenceFilename(name: string) { const basename = name.normalize("NFC").split(/[\\/]/).filter(Boolean).pop() ?? ""; const sanitized = basename.replace(/[\x00-\x1f\x7f]/g, "").trim(); if (!sanitized || sanitized.length > SCAN_DOCUMENT_INGESTION_POLICY_V1.maxFilenameLength || /[<>:"|?*]/.test(sanitized)) throw new ScanEvidenceIngestionError("scan_evidence_request_invalid"); return sanitized; }
@@ -82,7 +85,7 @@ export async function ingestScanEvidence(input: { pastedEvidence?: string; files
   // Keep provider provenance when an identical passage was also pasted or uploaded.
   for (const item of [...items].sort((a, b) => Number(b.sourceKind === "external_snippet") - Number(a.sourceKind === "external_snippet"))) {
     if (classifyScanEvidenceSourceIndependence(item) === "derived") continue;
-    const key = item.normalizedContent.replace(/\s+/g, " ").toLowerCase();
+    const key = scanEvidenceContentKey(item.normalizedContent);
     if (seen.has(key)) items.splice(items.indexOf(item), 1);
     else seen.add(key);
   }

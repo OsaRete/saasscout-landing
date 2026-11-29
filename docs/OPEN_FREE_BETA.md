@@ -429,12 +429,12 @@ to eligible local founders.
 
 The product owner approved reusing original source material from real,
 published Weekly editions so founders can review eligible excerpts already
-held by SaaSScout without copying them manually. Inspect the current
-identifier-based handoff and Scan grounding contract first. Verify provenance,
-reader authorization, source independence, evidence quality, publication
-eligibility, privacy, and permitted source usage. Propose the smallest secure
-correction if the current implementation leaves a gap. Require more
-founder-provided evidence when eligible material falls short.
+held by SaaSScout without copying them manually. BETA-06B groups identifiable
+copies before Scan assigns evidence IDs and preserves the original links.
+Preview and submission use the same server-side grouping. Require more
+founder-provided evidence when eligible material falls short of the existing
+Scan gate. BETA-07 verifies provenance, approved source usage and live quality
+with the first real reviewed edition. [Local assessment and correction](./BETA06_INTEGRATED_ACCEPTANCE.md)
 
 Keep AI interpretations and editorial hypotheses separate from independent
 source evidence. Exclude synthetic material, unauthorized private research
@@ -446,18 +446,29 @@ alone consumes zero Scan quota and starts no execution.
 
 ### Contact a Professional
 
-The product owner confirmed the existing sidebar entry point and its
-commercial importance. Verify that actual journey on desktop and mobile,
-including navigation, forms, links, actions, input validation, and error and
-success states. Check authentication, authorization, privacy and consent
-before external disclosure, and abuse and spam controls wherever applicable.
-Verify what persists or reaches a recipient and record any external side
-effects or costs. Describe delivery as verified only when the implementation
-and acceptance evidence establish it.
+The product owner accepted the local sidebar flow. It prepares a consented
+email draft for the configured fixed mailbox and offers manual copy. SaaSScout
+neither sends nor stores the inquiry. In BETA-07, verify native desktop and
+mobile email handlers, the manual copy fallback, the intended recipient, and
+actual receipt of one separately authorized test message. Confirm the UI
+describes draft preparation and leaves delivery confirmation to the mail flow.
 
-Carry forward standalone B4.3 runner compatibility, 164 inherited test-file
+### BETA-06C landing page acceptance
+
+Review the landing page hero and value proposition on desktop and mobile.
+Confirm descriptions of Discovery, Scan, Weekly Intelligence, Validation and,
+where relevant, Contact a Professional. Check that CTAs, buttons and links
+serve the current journey, including privacy, terms and contact navigation.
+Verify Free Beta positioning, plan limits and availability. Review testimonials,
+metrics, guarantees and claims about deferred capabilities against available
+evidence. Keep the review focused on accurate content and usable navigation.
+Hosted public admission remains closed until BETA-07 acceptance.
+
+### Deferred verification debt
+
+Track standalone B4.3 runner compatibility, 164 inherited test-file
 TypeScript diagnostics, four opt-in tests, tracked Scan Artifact database
-checks and three inherited ESLint warnings.
+checks and three inherited ESLint warnings outside the BETA-06C acceptance scope.
 
 ## BETA-07 production acceptance and public admission
 

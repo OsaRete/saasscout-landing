@@ -15,6 +15,7 @@ import { resolveWeeklyOpportunity, WeeklyOpportunityUnavailable } from "../weekl
 import { parseWeeklyOpportunityRef, WEEKLY_BEATS } from "../weekly-editorial/contract.ts";
 import type { ScanResearch } from "./research-provenance.ts";
 import { buildScanRequestFingerprint, SCAN_REQUEST_FINGERPRINT_VERSION } from "./request-fingerprint.ts";
+import { groupWeeklyScanEvidence } from "./weekly-evidence.ts";
 
 export const SCAN_SERVER_ORCHESTRATION_VERSION = "scan-server-orchestration@1" as const;
 
@@ -49,8 +50,6 @@ function parseWeeklyReference(value: unknown) {
 
 async function loadWeeklyScanContext(userId: string, reference: string, client: ReturnType<typeof createScanOrchestrationPersistenceClient>) {
   const { editionId, key, opportunity, sources, synthetic } = await resolveWeeklyOpportunity(userId, reference, client);
-  const groups = new Map<string, typeof sources>();
-  for (const source of sources) groups.set(source.origin, [...(groups.get(source.origin) ?? []), source]);
   return {
     title: WEEKLY_BEATS[key].label,
     editionId,
@@ -60,11 +59,7 @@ async function loadWeeklyScanContext(userId: string, reference: string, client: 
       problem: opportunity.problem,
       researchObjective: opportunity.next.action,
     },
-    externalSnippets: [...groups].map(([origin, sourceGroup]) => ({
-      title: origin,
-      content: sourceGroup.map(({ excerpt }) => excerpt).join("\n\n"),
-      sources: sourceGroup.map(({ id, title, url, excerpt, publishedAt, collectedAt }) => ({ id, title, url, excerpt, publishedAt, collectedAt })),
-    })),
+    externalSnippets: groupWeeklyScanEvidence(sources),
   };
 }
 

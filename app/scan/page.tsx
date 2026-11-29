@@ -421,8 +421,12 @@ if (profileData) {
                   <Link className="underline" href={`/weekly?editionId=${researchContext.editionId}#weekly-evidence`}>Review Weekly source excerpts</Link>
                 )}
                 {researchContext.synthetic ? <p>Scan execution is disabled for this synthetic edition.</p> : <p>{researchContext.externalSourceCount
-                  ? `This Scan can use excerpts from ${researchContext.externalSourceCount} source groups. Add your own research if available.`
-                  : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>}
+                  ? hasWeeklyLink
+                    ? `This Scan can use ${researchContext.externalSourceCount} groups of original Weekly excerpts. A group may have several source links. Independence across groups may be uncertain.`
+                    : `This Scan can use excerpts from ${researchContext.externalSourceCount} source groups. Add your own research if available.`
+                  : hasWeeklyLink
+                    ? "No Weekly excerpts meet Scan’s evidence requirements. Add original research to run the Scan."
+                    : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>}
               </div>
             )}
             {hasContextLink && !researchContext && (
