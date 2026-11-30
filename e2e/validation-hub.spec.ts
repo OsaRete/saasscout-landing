@@ -267,8 +267,19 @@ test("method survives new study creation, including verified opportunity provena
   page,
 }) => {
   await auth(page);
+  const context = { label: "Owned research opportunity", description: "Verified founder context" };
   let body: Record<string, unknown> = {};
+  await page.route("**/api/validation/sources?*", (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    expect(request.headers().authorization).toBe("Bearer synthetic-test-token");
+    expect(Object.fromEntries(new URL(request.url()).searchParams)).toEqual({
+      type: "opportunity", id: "owned-opportunity",
+    });
+    return route.fulfill({ json: { data: context } });
+  });
   await page.route("**/api/validation/subjects", async (route) => {
+    expect(route.request().method()).toBe("POST");
     body = route.request().postDataJSON();
     await route.fulfill({ json: { data: { subject: { id: "subject" } } } });
   });
@@ -278,19 +289,22 @@ test("method survives new study creation, including verified opportunity provena
   await page.goto(
     `${base}/validation/new?method=commercial_intent&sourceType=opportunity&sourceId=owned-opportunity&label=Research`,
   );
-  await expect(page.getByLabel("Owned source reference")).toHaveValue(
+  await expect(page.getByLabel("Source reference")).toHaveValue(
     "owned-opportunity",
   );
+  await expect(page.getByLabel("Idea / validation label")).toHaveValue(context.label);
+  await expect(page.getByLabel("Context description (optional)")).toHaveValue(context.description);
   await page
     .getByRole("button", { name: "Create validation", exact: true })
     .click();
   await expect(page).toHaveURL(
     /\/validation\/subject\?method=commercial_intent/,
   );
-  expect(body.creationOrigin).toBe("opportunity");
-  expect(body.provenance).toMatchObject({
-    sourceType: "opportunity",
-    sourceRowId: "owned-opportunity",
+  expect(body).toEqual({
+    creationOrigin: "opportunity",
+    label: context.label,
+    contextSnapshot: context,
+    provenance: { sourceType: "opportunity", sourceRowId: "owned-opportunity", contextSnapshot: context },
   });
   await expect(
     page
@@ -306,11 +320,18 @@ for (const sourceType of [undefined, "opportunity"]) {
     await auth(page);
     const submissions: unknown[] = [];
     const unexpected: string[] = [];
+    let sourceLookups = 0;
     await page.route("**/api/**", async (route) => {
       const request = route.request();
-      const path = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      const path = url.pathname;
       if (path === "/api/user/capabilities") return route.fallback();
-      if (path === "/api/validation/subjects" && request.method() === "POST") {
+      if (sourceType && path === "/api/validation/sources" && request.method() === "GET") {
+        expect(request.headers().authorization).toBe("Bearer synthetic-test-token");
+        expect(Object.fromEntries(url.searchParams)).toEqual({ type: "opportunity", id: "unused-opportunity" });
+        sourceLookups++;
+        await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Upstream resource not found." } } });
+      } else if (path === "/api/validation/subjects" && request.method() === "POST") {
         submissions.push(request.postDataJSON());
         await route.fulfill({ json: { data: { subject: { id: "subject" } } } });
       } else if (
@@ -340,9 +361,14 @@ for (const sourceType of [undefined, "opportunity"]) {
     if (sourceType) query.set("sourceType", sourceType);
     await page.goto(`${base}/validation/new?${query}`);
     const ownIdea = page.getByRole("button", { name: /Enter my own idea/ });
-    if (sourceType) await ownIdea.click();
+    if (sourceType) {
+      const unavailable = page.getByRole("alert").filter({ hasText: "The source could not be loaded" });
+      await expect(unavailable).toBeVisible();
+      await ownIdea.click();
+      await expect(unavailable).toHaveCount(0);
+    }
     await expect(ownIdea).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByLabel("Owned source reference")).toHaveCount(0);
+    await expect(page.getByLabel("Source reference")).toHaveCount(0);
     const draftLabel = "Unsaved independent idea";
     const draftContext = "Unsaved context from this session";
     await page.getByLabel("Idea / validation label").fill(draftLabel);
@@ -368,6 +394,7 @@ for (const sourceType of [undefined, "opportunity"]) {
         },
       },
     ]);
+    expect(sourceLookups).toBe(sourceType ? 1 : 0);
     expect(unexpected).toEqual([]);
   });
 }
@@ -450,8 +477,18 @@ test("existing experiment index opens management and retained results", async ({
   page,
 }) => {
   await auth(page);
+  const question = { questionRef: "workflow", prompt: "What slowed down the work?", type: "short_text", required: true };
   const data = {
     ...workspace(),
+    survey_plans: [1, 2].map((version) => ({
+      id: `questionnaire-${version}`,
+      experiment_id: "existing-survey",
+      experiment_version_id: "sv",
+      version_number: version,
+      title: `Feedback questionnaire ${version}`,
+      purpose: "Structured feedback",
+      questions: [question],
+    })),
     experiments: [
       {
         id: "existing-survey",
@@ -475,6 +512,20 @@ test("existing experiment index opens management and retained results", async ({
   await page.route("**/api/validation/subjects/subject", (route) =>
     route.fulfill({ json: { data } }),
   );
+  await page.route(/\/api\/validation\/survey-plans\/questionnaire-[12]\/results\?offset=0$/, (route) => {
+    expect(route.request().method()).toBe("GET");
+    const retained = new URL(route.request().url()).pathname.includes("/questionnaire-2/");
+    return route.fulfill({ json: { data: {
+      submissionCount: retained ? 1 : 0,
+      questions: [{
+        questionRef: question.questionRef,
+        answered: retained ? 1 : 0,
+        choices: [],
+        numbers: null,
+        values: retained ? ["Manual reconciliation delayed the handoff"] : [],
+      }],
+    } } });
+  });
   await page.goto(`${base}/validation/subject`);
   await page
     .getByRole("navigation", { name: "Experiment index" })
@@ -484,7 +535,13 @@ test("existing experiment index opens management and retained results", async ({
   await expect(
     page.getByText("This experiment has ended.", { exact: false }),
   ).toBeVisible();
-  await expect(page.getByText("Responses", { exact: true })).toBeVisible();
+  const results = page.getByRole("region", { name: "Questionnaire results" });
+  await expect(results.getByRole("heading", { name: "Responses by questionnaire" })).toBeVisible();
+  await expect(results.getByText("1 accepted submission", { exact: true })).toBeVisible();
+  await expect(results.getByText("Manual reconciliation delayed the handoff")).toBeVisible();
+  await results.getByLabel("Questionnaire version").selectOption("questionnaire-1");
+  await expect(results.getByText("0 accepted submissions", { exact: true })).toBeVisible();
+  await expect(results.getByText("Manual reconciliation delayed the handoff")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Start", exact: true }),
   ).toHaveCount(0);

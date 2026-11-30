@@ -136,7 +136,8 @@ jobs:
       - name: Stage the pre-repair migration chain for the populated upgrade test
         run: mv supabase/migrations/20261111000000_private_validation_database_repair.sql "$RUNNER_TEMP/private-validation-repair.sql"
       - name: Start disposable Supabase
-        run: '"$VALIDATION_SUPABASE_CLI" start'
+        # These suites exercise PostgreSQL, Auth and PostgREST without Edge Functions.
+        run: '"$VALIDATION_SUPABASE_CLI" start --exclude edge-runtime'
       - name: Restore repair and verify populated upgrade without runtime grant restoration
         env:
           VALIDATION_PRIVATE_DB_DISPOSABLE: "1"
