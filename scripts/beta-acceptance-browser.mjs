@@ -47,6 +47,7 @@ const env = {
   BETA_ACCEPTANCE_EGRESS_LOG: resolve(workdir, "browser-egress.log"),
   BETA_ACCEPTANCE_PROVIDER_LOG: resolve(workdir, "browser-provider.log"),
   BETA_ACCEPTANCE_BROWSER: "1",
+  BETA_MEMBERSHIP_FIXTURE_ID: connection.fixture_id,
   BETA_ACCEPTANCE_CHROMIUM: process.env.BETA_ACCEPTANCE_CHROMIUM,
 };
 function docker(args, input) {

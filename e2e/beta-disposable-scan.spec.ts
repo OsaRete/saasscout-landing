@@ -1,13 +1,86 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { expect, test } from "@playwright/test";
+import { expect, test, type ConsoleMessage, type Frame, type Page, type Request, type Response } from "@playwright/test";
 import { SCAN_REVIEW_FIRST_PASSAGE, SCAN_REVIEW_SECOND_PASSAGE, SCAN_REVIEW_LONG_UPLOAD, SCAN_REVIEW_OUTSIDE_LIMIT } from "../tests/support/scan-review-fixture";
 
 const app = "http://127.0.0.1:3100";
 const backend = process.env.BETA03_DISPOSABLE_BROWSER === "1" ? "http://127.0.0.1:56921" : "http://127.0.0.1:56321";
 
 test.use({ launchOptions: { executablePath: process.env.BETA_ACCEPTANCE_CHROMIUM }, serviceWorkers: "block" });
+
+async function openScanForQuotaCheck(page: Page) {
+  const started = performance.now();
+  const marketField = page.getByPlaceholder(/Context: Freelance designers/);
+  const appPaths = new Set(["/scan", "/login", "/dashboard", "/results", "/api/user/capabilities", "/api/scan/workflow"]);
+  const authPaths = new Set(["/auth/v1/user", "/auth/v1/token", "/rest/v1/rpc/application_beta_access", "/rest/v1/user_profiles"]);
+  const pathOf = (address: string) => {
+    const { origin, pathname } = new URL(address);
+    if (origin === app && appPaths.has(pathname)) return pathname;
+    if (origin === backend && authPaths.has(pathname)) return pathname;
+    return null;
+  };
+  const events: Array<{ event: string; elapsedMs: number; path?: string; status?: number }> = [];
+  const record = (event: string, path?: string, status?: number) => {
+    if (events.length < 40) events.push({ event, elapsedMs: Math.round(performance.now() - started), path, status });
+  };
+  const onResponse = (response: Response) => {
+    const path = pathOf(response.url());
+    if (path) record("response", path, response.status());
+  };
+  const onFailure = (request: Request) => {
+    const path = pathOf(request.url());
+    if (path) record("request-failed", path);
+    else if (new URL(request.url()).origin === app) record("other-app-request-failed");
+  };
+  const onNavigation = (frame: Frame) => {
+    if (frame === page.mainFrame()) record("navigation", pathOf(frame.url()) ?? "other");
+  };
+  const onConsole = (message: ConsoleMessage) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      // Keep categories only. Error text can contain URLs, headers or user data.
+      const text = message.text();
+      const category = /\b429\b|rate limit/i.test(text) ? "rate-limit"
+        : /hydrate|hydration/i.test(text) ? "hydration"
+        : /failed to fetch|networkerror/i.test(text) ? "network" : "other";
+      record(`console-${message.type()}-${category}`);
+    }
+  };
+  const onPageError = () => record("page-error");
+  page.on("response", onResponse);
+  page.on("requestfailed", onFailure);
+  page.on("framenavigated", onNavigation);
+  page.on("console", onConsole);
+  page.on("pageerror", onPageError);
+  try {
+    const response = await page.goto(`${app}/scan`, { timeout: 10_000 });
+    record("goto-complete", response ? pathOf(response.url()) ?? "other" : "none", response?.status());
+    await expect(marketField, "Scan form mounted before fourth-request quota check").toBeVisible({ timeout: 8_000 });
+  } catch (error) {
+    const pageState = await page.locator("body").evaluate((body) => {
+      const storageKey = Object.keys(localStorage).find((key) => /^sb-.*-auth-token$/.test(key));
+      const expiry = storageKey ? Number(JSON.parse(localStorage.getItem(storageKey) ?? "{}").expires_at) : 0;
+      return {
+        authStoragePresent: Boolean(storageKey), authExpiryInFuture: expiry > Date.now() / 1000,
+        formMounted: Boolean(body.querySelector("form #scan-market")),
+        signInVisible: Boolean(body.querySelector('input[type="password"]')),
+        admissionBlocked: /workspace access is unavailable|active Beta account is required/i.test(body.textContent ?? ""),
+        loading: (body.textContent ?? "").includes("Loading SaaSScout"),
+        readyState: document.readyState,
+      };
+    }, undefined, { timeout: 1_000 }).catch(() => null);
+    console.info("Scan fourth-navigation diagnostic", JSON.stringify({
+      currentPath: pathOf(page.url()) ?? "other", pageState, events,
+    }));
+    throw error;
+  } finally {
+    page.off("response", onResponse);
+    page.off("requestfailed", onFailure);
+    page.off("framenavigated", onNavigation);
+    page.off("console", onConsole);
+    page.off("pageerror", onPageError);
+  }
+}
 
 test("Scan browser submits, reserves, persists, reuses, retries and exhausts quota", async ({ page }) => {
   test.skip(process.env.BETA_ACCEPTANCE_BROWSER !== "1", "Run via the owned disposable fixture launcher");
@@ -39,7 +112,8 @@ test("Scan browser submits, reserves, persists, reuses, retries and exhausts quo
   await expect(page.getByRole("heading", { name: "SaaSScout Intelligence Control Center" })).toBeVisible();
 
   async function submit(market: string, upload = false, race = false, failTransport = false) {
-    await page.goto(`${app}/scan`);
+    if (market === "Fourth monthly admission") await openScanForQuotaCheck(page);
+    else await page.goto(`${app}/scan`);
     await page.getByPlaceholder(/Context: Freelance designers/).fill(market);
     const evidence = "Agency operators manually build weekly reports from spreadsheets.";
     if (upload) {
