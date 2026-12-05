@@ -35,11 +35,18 @@ owner must review the actual provider plans/pricing, including maximum cost for
 the bounded request envelopes, and accept concrete usage ceilings. No exact
 monetary cap is claimed.
 
-The only allowed model is the existing `openai/gpt-4.1-mini`, with at most 3,200
-output tokens and 128 KiB serialized request body. Existing prompts/output limits
-remain lower where applicable. SerpAPI requests permit at most ten results and X
+Discovery, Scan and Weekly editorial default to `openai/gpt-5.4` via standard
+OpenAI routing in OpenRouter, with fallback disabled. The 12,000-token input
+limit includes framing reserve. Completion caps include billed reasoning and
+are 4,000 for Discovery and Weekly, 4,200 for Scan problem analysis and 4,800 for
+Scan solution generation. Both Scan stages use low reasoning effort to
+reserve completion capacity for the validated JSON. Set the server-side `SAASSCOUT_COMMERCIAL_MODEL` to
+`openai/gpt-4.1-mini` for an explicit rollback. The legacy envelope retains its
+3,200-token maximum. Serialized request bodies remain limited to 128 KiB.
+SerpAPI requests permit at most ten results and X
 at most twenty; URLs are bounded to 8 KiB. Responses are bounded to 2 MiB and the
-transport has a 60-second local timeout (Weekly retains its shorter aborts).
+transport has a 60-second local timeout, except for the 120-second GPT-5.4 Scan
+solution stage. Weekly retains its shorter aborts.
 Redirects are denied. A timeout does not prove remote processing stopped.
 
 ## Durable execution rules
@@ -67,8 +74,10 @@ Transport sequence numbers distinguish initial/replacement/corrective attempts.
   including failure caused by a later provider budget denial. Source failures may
   still degrade collection under the existing contract, but cannot dispatch for
   free. Optional X budget denial yields no X evidence, matching its existing
-  unsuccessful-HTTP behavior. Output provenance, owner filtering and persistence
-  are unchanged.
+  unsuccessful-HTTP behavior. Discovery ranks candidate operational observations
+  ahead of contextual excerpts, removes copied material before applying source
+  limits, and abstains before model dispatch when the entire source pack is
+  contextual. Context can inform alternatives or contradict the problem.
 - **Standalone sources:** `/api/collect-sources` now requires a UUID-v4
   `Idempotency-Key`, scoped to the authenticated user, and a streamed JSON body of
   at most 2 KiB. A caller must keep that key across ambiguous transport retries.
@@ -102,10 +111,21 @@ waiting claim sees the preceding transaction's ledger writes. Previously
 reserved work can only dispatch in its reservation's UTC month.
 
 Only a fully read successful HTTP response settles the slot through the
-existing transport. HTTP errors, timeouts, body failures, crashes and uncertain
+existing transport. Discovery additionally requires a terminal SerpApi search
+status. Its asynchronous submission records the search ID against the claimed
+slot and polls that ID through the free archive within the existing transport
+deadline. Archive reads never submit a second search. If polling expires, an
+operator can use the recorded ID to verify terminal status before settlement.
+HTTP errors, timeouts, body failures, crashes and uncertain
 claims retain both charge and slot, including across month boundaries. Provider
 incidents can still stop new dispatches. Any manual recovery requires verified
 cessation and a separately reviewed forward operation.
+
+The transport records a recognized OpenRouter generation ID with the durable
+request and slot in the existing server-only operational events before product
+output validation or persistence. The event contains no prompt or output text.
+Provider receipt lookup is separate from delivering the HTTP response to the
+workflow.
 
 ## Required owner configuration
 

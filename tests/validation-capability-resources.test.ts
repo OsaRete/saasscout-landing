@@ -605,7 +605,8 @@ test("public survey success exposes only participant-safe fields and derives sub
   assert.equal("p_owner_id" in mock.writes[0].args, false);
   await assert.rejects(
     () => service.submit(token, { owner_id: "forged", answers: [] }),
-    /server-owned/,
+    (error: unknown) => error instanceof Error && /unsupported fields/.test(error.message) &&
+      (error as { submissionRejected?: boolean }).submissionRejected === true,
   );
   assert.equal(mock.writes.length, 1);
 });

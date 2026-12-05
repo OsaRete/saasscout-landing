@@ -9,6 +9,7 @@ import {
 import {
   assertObject,
   rejectAuthorityFields,
+  rejectUnexpectedFields,
   text,
   ValidationServerError,
 } from "./contracts";
@@ -111,7 +112,7 @@ export class LandingService {
       requestId: string | null = null;
     if (action !== "resolve") {
       assertObject(input);
-      rejectAuthorityFields(input);
+      rejectUnexpectedFields(input, action === "view" ? ["requestId"] : ["email", "consent", "website"]);
       if (action === "view") {
         requestId = text(input.requestId, "requestId", 36);
         if (

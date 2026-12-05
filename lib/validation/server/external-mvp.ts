@@ -10,6 +10,7 @@ import {
   publicSubmissionValidation,
   assertObject,
   rejectAuthorityFields,
+  rejectUnexpectedFields,
   text,
   ValidationServerError,
 } from "./contracts";
@@ -112,7 +113,7 @@ export class ExternalMvpService {
         requestId: string | null = null;
       if (action !== "resolve") {
         assertObject(input);
-        rejectAuthorityFields(input);
+        rejectUnexpectedFields(input, ["requestId", "outcome", "answers", "email", "consent", "contactConsent", "website"]);
         if (input.consent !== true || input.website !== "")
           throw new ValidationServerError(
             400,

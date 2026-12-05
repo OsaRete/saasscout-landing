@@ -152,7 +152,7 @@ test("scan acceptance errors keep their safe status instead of workflow request-
   assert.match(orchestration, /error instanceof ScanAcceptanceError/);
   assert.match(orchestration, /scanAcceptanceHttpStatusForCode\(error\.code\)/);
   assert.match(orchestration, /stage:\s*"acceptance"/);
-  assert.doesNotMatch(orchestration, /ScanAcceptanceError[\s\S]+scan_workflow_request_invalid/);
+  assert.doesNotMatch(orchestration, /if \(error instanceof ScanAcceptanceError\)[^\n]+scan_workflow_request_invalid/);
 });
 
 test("Scan page logs sanitized diagnostics without evidence or authorization headers", () => {
@@ -179,7 +179,7 @@ test("manual Scan UI requires evidence before authoritative acceptance", () => {
   const page = readFileSync("app/scan/page.tsx", "utf8");
   assert.match(page, /MIN_USEFUL_EVIDENCE_CHARACTERS = 20/);
   assert.match(page, /Evidence is required/);
-  assert.match(page, /disabled=\{loading \|\| \(!evidenceFile && evidence\.trim\(\)\.length < MIN_USEFUL_EVIDENCE_CHARACTERS\)\}/);
+  assert.match(page, /disabled=\{[^\n]+\(!researchContext\?\.externalSourceCount && !evidenceFile && evidence\.trim\(\)\.length < MIN_USEFUL_EVIDENCE_CHARACTERS\)\}/);
   assert.ok(page.indexOf("Evidence is required") < page.indexOf("setLoading(true)"));
 });
 

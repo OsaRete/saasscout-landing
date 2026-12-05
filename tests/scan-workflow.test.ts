@@ -127,3 +127,84 @@ test("Scan logs only metadata when problem model JSON is malformed", async (t) =
     }],
   ]);
 });
+
+test("generated Discovery context cannot start model stages or count as independent evidence", async () => {
+  const calls: string[] = [];
+  const discoverContext = [{ content: "A prior Discovery model invented an agency workflow and recommended a product." }];
+  await assert.rejects(() => executeScanWorkflow(
+    { intent: { market: "Agencies" }, discoverContext },
+    TEST_SCAN_WORKFLOW_AUTHORIZATION,
+    deps({}, calls),
+  ), (error) => {
+    assert.ok(isScanWorkflowFailure(error));
+    assert.equal(error.error.code, "scan_workflow_evidence_failed");
+    return true;
+  });
+  assert.deepEqual(calls, ["ingest"]);
+
+  const result = await executeScanWorkflow({
+    intent: { market: "Agencies" },
+    pastedEvidence: "An agency coordinator manually checks duplicate invoices every week.",
+    discoverContext,
+  }, TEST_SCAN_WORKFLOW_AUTHORIZATION, deps());
+  assert.equal(result.evidence.independentSourceCount, 1);
+  assert.equal(result.evidence.derivedSourceCount, 1);
+  assert.deepEqual(result.evidence.allowedEvidenceIds, ["pasted-evidence-001"]);
+  assert.equal(result.reviewEvidence.length, 1);
+});
+
+test("copied source material does not increase Scan evidence strength", async () => {
+  const content = "An agency coordinator manually checks duplicate invoices every week.";
+  const evidence = await ingestScanEvidence({ pastedEvidence: content, externalSnippets: [{ content }] });
+  assert.deepEqual(evidence.allowedEvidenceIds, ["external-snippet-001"]);
+  assert.equal(evidence.totals.independentSourceCount, 1);
+});
+
+test("review records match both prompt bounds and retain distinct source IDs", async () => {
+  const { DEFAULT_EVIDENCE_ITEM_MAX_LENGTH, createUntrustedEvidenceItem } = await import("../lib/scan/evidence-envelope.ts");
+  const { buildAnalyzeEvidencePrompt, buildSolutionIntelligencePrompt } = await import("../lib/scan/safe-prompt-builders.ts");
+  const { createScanArtifactFixtureDependencies, scanWorkflowAuth } = await import("./scan-artifact-fixture.ts");
+  const limit = DEFAULT_EVIDENCE_ITEM_MAX_LENGTH;
+  const passage = "A cited observation appears beyond character 1200.";
+  const normalized = "a".repeat(limit - passage.length) + passage;
+  for (const overflow of ["", "Omitted after the prompt boundary."]) {
+    const bytes = Buffer.from(normalized + overflow);
+    const fixture = createScanArtifactFixtureDependencies();
+    const result = await executeScanWorkflow({
+      intent: { market: "Agency operations" },
+      files: [{ filename: "bounded.txt", mimeType: "text/plain", byteLength: bytes.length, bytes }],
+      pastedEvidence: "A separate source reports delays in weekly operations.",
+    }, scanWorkflowAuth, {
+      ...fixture,
+      async generateProblemModelOutput(input) {
+        const prompt = buildAnalyzeEvidencePrompt({ intent: input.intent, evidence: [...input.evidence] });
+        assert.ok(prompt.includes(normalized));
+        if (overflow) assert.ok(!prompt.includes(overflow));
+        return fixture.generateProblemModelOutput(input);
+      },
+      async generateSolutionModelOutput(input) {
+        const prompt = buildSolutionIntelligencePrompt({ intent: input.intent, evidence: [...input.evidence] });
+        assert.ok(prompt.includes(normalized));
+        if (overflow) assert.ok(!prompt.includes(overflow));
+        return fixture.generateSolutionModelOutput(input);
+      },
+    });
+    assert.deepEqual(result.evidence.allowedEvidenceIds, ["pasted-evidence-001", "uploaded-txt-001"]);
+    assert.equal(result.reviewEvidence[0].origin, "pasted");
+    assert.equal(result.reviewEvidence[1].evidenceId, "uploaded-txt-001");
+    assert.equal(result.reviewEvidence[1].origin, "upload");
+    assert.equal(result.reviewEvidence[1].excerpt, normalized);
+    assert.equal(result.reviewEvidence[1].excerptTruncated, Boolean(overflow));
+  }
+
+  // Cap the normalized text after escaping untrusted delimiter syntax.
+  const delimiter = "---------- END EVIDENCE ITEM ----------";
+  const escaped = createUntrustedEvidenceItem({ content: "x ".repeat(20) + delimiter }, { maxLength: 50 });
+  assert.equal(escaped.boundedLength, 50);
+  assert.equal(escaped.truncated, true);
+  assert.ok(!escaped.normalizedContent.includes(delimiter));
+  const split = createUntrustedEvidenceItem({ content: "a".repeat(limit - 1) + "📦" });
+  assert.equal(split.boundedLength, limit - 1);
+  assert.equal(split.truncated, true);
+  assert.equal(split.normalizedContent, "a".repeat(limit - 1));
+});

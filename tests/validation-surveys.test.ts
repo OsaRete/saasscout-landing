@@ -240,18 +240,18 @@ test("public UX and workspace preserve approved V6 boundaries", () => {
     "Thank you",
     "SURVEY_NOTICE",
     "SURVEY_CONSENT_LABEL",
-    "crypto.randomUUID",
+    "usePublicSubmission",
     "Survey unavailable",
   ])
     assert.match(publicUi, new RegExp(value.replace(/[{}().]/g, "\\$&")));
   for (const value of [
-    "Responses are real human evidence",
-    "No AI interpretation",
-    "respondents",
-    "of {submissions.length} respondents",
+    "Participant-submitted responses",
+    "respondent uniqueness are unverified",
+    "Responses by questionnaire",
+    "submissionCount - result.answered",
     "immutable version",
   ])
-    assert.match(adminUi, new RegExp(value.replaceAll(" ", "\\s+"), "i"));
+    assert.ok(adminUi.replace(/\s+/g, " ").toLowerCase().includes(value.toLowerCase()), value);
   assert.doesNotMatch(
     publicUi,
     /router|\/validation\/\$|email|phone|aggregate results/i,

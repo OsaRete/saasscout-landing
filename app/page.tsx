@@ -1,36 +1,32 @@
-"use client";
-
 import Image from "next/image";
 import Link from "next/link";
-import BetaSignupForm from "./BetaSignupForm";
-import HeroCarousel from "./HeroCarousel";
+import { connection } from "next/server";
+import { getPublicBetaStatus } from "@/lib/auth/public-beta";
 
 const workflowSteps = [
   {
-    eyebrow: "01",
-    title: "Scan market signals",
-    text: "Start with a niche, audience, or workflow. SaaSScout organizes public pain signals into a research path founders can review.",
+    title: "Discovery",
+    text: "Explore available public signals for recurring market problems. Review source excerpts and treat opportunities as hypotheses.",
   },
   {
-    eyebrow: "02",
-    title: "Detect repeated pain",
-    text: "The system looks for recurring complaints, manual workarounds, expensive tools, and workflow friction instead of treating one comment as validation.",
+    title: "Scan",
+    text: "Investigate an opportunity with your own research or eligible excerpts from Discovery and published Weekly editions. Review what the evidence supports and where it falls short.",
   },
   {
-    eyebrow: "03",
-    title: "Rank opportunities",
-    text: "Each opportunity is scored with evidence strength, pain intensity, niche clarity, monetization signals, and implementation realism in mind.",
+    title: "Weekly Intelligence",
+    text: "Follow recurring market intelligence as editions are published. Review original source excerpts, counterevidence, and questions worth investigating.",
   },
   {
-    eyebrow: "04",
-    title: "Summarize evidence",
-    text: "Founders get concise evidence summaries, affected niches, and confidence context so they can decide what deserves deeper customer research.",
+    title: "Validation",
+    text: "Test your hypotheses with real participants through interviews, surveys, landing pages, prototypes, MVP feedback, or non-binding commercial interest.",
   },
-  {
-    eyebrow: "05",
-    title: "Suggest next angles",
-    text: "SaaSScout proposes possible MVP and pricing directions without pretending those suggestions replace interviews, validation, or execution.",
-  },
+];
+
+const illustrativeWorkflow = [
+  { label: "Discover", text: "Look for repeated complaints about chasing client documents." },
+  { label: "Research", text: "Compare reported delays with cases where the current tools work." },
+  { label: "Validate", text: "Ask tax preparers to walk through their current process." },
+  { label: "Build", text: "Discuss a document checklist or client portal under a separate project quote." },
 ];
 
 const signalPills = [
@@ -46,31 +42,28 @@ const signalPills = [
 
 const exampleOpportunities = [
   {
-    score: "8.2",
     title: "Client intake tracker for solo tax preparers",
     niche: "Independent tax preparers and small bookkeeping firms",
     pain: "Clients send documents late, in mixed formats, and without clear status visibility before filing deadlines.",
-    evidence: "Recurring complaints about chasing missing forms, duplicate email threads, and deadline anxiety during seasonal spikes.",
+    evidence: "Look for reports of missing forms, duplicate email threads, and seasonal deadline pressure.",
     mvp: "A lightweight client portal with checklist status, document reminders, and preparer-side follow-up queues.",
-    pricing: "$19–$49/month per preparer during beta, with seasonal plan options to test willingness to pay.",
+    pricing: "Test whether preparers prefer a seasonal fee or a monthly subscription.",
   },
   {
-    score: "7.8",
     title: "Maintenance request triage for boutique property managers",
     niche: "Property managers with 20–150 rental units",
     pain: "Requests arrive through texts, calls, and email, making it hard to prioritize urgent issues and keep tenants updated.",
-    evidence: "Multiple signals mention lost requests, unclear vendor handoffs, and tenants asking for status updates repeatedly.",
+    evidence: "Check for examples of lost requests, unclear vendor handoffs, and repeat status inquiries.",
     mvp: "A shared inbox that categorizes urgency, groups duplicate updates, and creates a simple tenant status page.",
-    pricing: "$1–$2 per unit/month or a flat starter tier for managers under 50 units.",
+    pricing: "Compare willingness to pay per unit with a flat monthly fee.",
   },
   {
-    score: "7.4",
     title: "Review-response insights for local clinics",
     niche: "Dental, med spa, and wellness clinics with recurring local reviews",
     pain: "Owners struggle to separate one-off complaints from patterns that affect retention and operations.",
-    evidence: "Signals cluster around slow replies, repeated scheduling issues, and difficulty turning reviews into action items.",
+    evidence: "Check whether available reviews show repeated scheduling issues or slow replies.",
     mvp: "A review digest that tags repeated issues, drafts response notes, and highlights operational patterns by location.",
-    pricing: "$39–$99/month per location depending on review volume and reporting depth.",
+    pricing: "Test a subscription per location with clinics that receive enough reviews to use it regularly.",
   },
 ];
 
@@ -78,8 +71,8 @@ const clarityItems = [
   {
     title: "What SaaSScout helps with",
     points: [
-      "Finding recurring market pain from real signals",
-      "Comparing opportunities with structured scoring",
+      "Finding recurring market problems in available source material",
+      "Reviewing the sources and limitations behind a score when evidence supports one",
       "Summarizing evidence so research starts faster",
       "Suggesting possible MVP and pricing angles",
     ],
@@ -95,7 +88,12 @@ const clarityItems = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
+  await connection();
+  const betaStatus = await getPublicBetaStatus();
+  const betaOpen = betaStatus === "open";
+  const betaHref = betaOpen ? "/register" : "#join-beta";
+  const betaLabel = betaOpen ? "Join the Free Beta" : "Beta access";
   return (
     <main className="min-h-screen overflow-hidden bg-[#050816] text-white">
       <div className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(circle_at_top_left,_rgba(124,58,237,0.22),_transparent_34%),radial-gradient(circle_at_top_right,_rgba(34,211,238,0.14),_transparent_30%),linear-gradient(180deg,_#050816_0%,_#060817_46%,_#03050d_100%)]" />
@@ -105,7 +103,7 @@ export default function Home() {
         <div className="mx-auto flex max-w-7xl justify-end gap-6">
           <span>AI-assisted market intelligence</span>
           <span>Evidence-first opportunity scans</span>
-          <span>Private beta for indie founders</span>
+          <span>Free Beta for indie founders</span>
         </div>
       </div>
 
@@ -149,12 +147,12 @@ export default function Home() {
               Login
             </Link>
 
-            <a
-              href="#beta-form"
+            <Link
+              href={betaHref}
               className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500"
             >
-              Join Beta
-            </a>
+              {betaLabel}
+            </Link>
           </div>
         </div>
       </nav>
@@ -162,50 +160,52 @@ export default function Home() {
       <section className="relative mx-auto grid max-w-7xl items-center gap-12 px-6 pb-14 pt-16 md:grid-cols-[1.02fr_0.98fr] md:pb-20 md:pt-24">
         <div>
           <div className="mb-6 inline-flex rounded-full border border-violet-400/30 bg-violet-500/10 px-4 py-2 text-sm font-semibold text-violet-200 shadow-lg shadow-violet-950/20">
-            Evidence-assisted opportunity discovery for indie founders
+            Market intelligence and professional development
           </div>
 
           <h1 className="max-w-4xl text-5xl font-black tracking-tight md:text-7xl">
-            Discover SaaS opportunities from real market pain.
+            From idea to product. We do it for you.
           </h1>
 
           <p className="mt-6 max-w-2xl text-lg leading-8 text-gray-300 md:text-xl">
-            SaaSScout helps founders scan market signals, detect repeated
-            complaints, rank opportunities, summarize evidence, and explore
-            practical MVP and pricing angles—without pretending research is
-            magic.
+            Discover market opportunities, research and validate your ideas, and let us build your digital product.
+          </p>
+
+          <p className="mt-4 text-sm text-violet-200">
+            Professional development services are quoted separately.
           </p>
 
           <div className="mt-9 flex flex-col gap-4 sm:flex-row">
-            <a
-              href="#beta-form"
+            <Link
+              href={betaHref}
               className="rounded-2xl bg-violet-600 px-7 py-4 text-center font-bold text-white shadow-xl shadow-violet-600/30 transition hover:-translate-y-0.5 hover:bg-violet-500"
             >
-              Join the private beta
-            </a>
+              {betaLabel}
+            </Link>
 
             <a
               href="#examples"
               className="rounded-2xl border border-white/10 bg-white/[0.03] px-7 py-4 text-center font-bold text-gray-200 transition hover:-translate-y-0.5 hover:bg-white/[0.07] hover:text-white"
             >
-              View example output
+              View illustrative examples
             </a>
-          </div>
-
-          <div className="mt-8 grid gap-3 text-sm text-gray-400 sm:grid-cols-3">
-            <span className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              No guaranteed outcomes
-            </span>
-            <span className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              Evidence before ideas
-            </span>
-            <span className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              Founder decision support
-            </span>
           </div>
         </div>
 
-        <HeroCarousel />
+        <figure className="min-w-0 rounded-[2rem] border border-white/10 bg-[#0B1020]/80 p-6 shadow-2xl shadow-violet-950/30 sm:p-8">
+          <figcaption>
+            <p className="text-xs font-semibold uppercase tracking-widest text-cyan-200">Illustrative workflow</p>
+            <h2 className="mt-3 text-2xl font-bold">A client intake tool for tax preparers</h2>
+          </figcaption>
+          <ol className="mt-6 grid gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+            {illustrativeWorkflow.map(({ label, text }) => (
+              <li key={label} className="rounded-2xl border border-white/10 bg-[#080d1d] p-4">
+                <p className="font-semibold text-violet-200">{label}</p>
+                <p className="mt-2 text-sm leading-6 text-gray-300">{text}</p>
+              </li>
+            ))}
+          </ol>
+        </figure>
       </section>
 
       <section id="how-it-works" className="mx-auto max-w-7xl px-6 py-24">
@@ -219,22 +219,16 @@ export default function Home() {
           </h2>
 
           <p className="mt-6 text-lg leading-relaxed text-gray-400">
-            The landing experience now mirrors the real product: opportunity
-            discovery grounded in complaints, workflows, evidence, scoring, and
-            AI-assisted analysis.
+            Use SaaSScout to research a new opportunity or test an idea you already have.
           </p>
         </div>
 
-        <div className="mt-16 grid gap-5 md:grid-cols-5">
+        <div className="mt-16 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {workflowSteps.map((item) => (
             <div
               key={item.title}
               className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 shadow-xl shadow-black/20 transition hover:-translate-y-1 hover:border-violet-500/40 hover:bg-white/[0.06]"
             >
-              <div className="mb-5 inline-flex rounded-full border border-violet-400/20 bg-violet-600/15 px-3 py-1 text-xs font-bold text-violet-200">
-                {item.eyebrow}
-              </div>
-
               <h3 className="text-xl font-bold">{item.title}</h3>
               <p className="mt-4 text-sm leading-6 text-gray-400">{item.text}</p>
             </div>
@@ -254,10 +248,9 @@ export default function Home() {
             </h2>
 
             <p className="mt-6 text-lg leading-relaxed text-gray-400">
-              SaaSScout is not a random idea generator. It helps structure weak
-              signals into research-ready opportunities by showing what pain is
-              recurring, who appears affected, and what evidence supports the
-              score.
+              Review reports of recurring problems, who appears affected, and
+              evidence that challenges the pattern. When a score is available,
+              review its sources and limitations before acting.
             </p>
           </div>
 
@@ -293,12 +286,11 @@ export default function Home() {
           </p>
 
           <h2 className="text-4xl font-bold tracking-tight md:text-5xl">
-            Opportunity cards that look like decision support, not hype.
+            Explore three illustrative opportunities.
           </h2>
 
           <p className="mt-6 text-lg leading-relaxed text-gray-400">
-            Example cards show the kind of structured output founders can use to
-            decide what deserves deeper validation.
+            These hypothetical examples show what to investigate and test before making a decision.
           </p>
         </div>
 
@@ -308,16 +300,11 @@ export default function Home() {
               key={item.title}
               className="rounded-[2rem] border border-white/10 bg-[#0B1020]/95 p-7 shadow-xl shadow-black/25 transition hover:-translate-y-1 hover:border-cyan-400/40"
             >
-              <div className="mb-6 flex items-start justify-between gap-4">
-                <div>
-                  <span className="text-xs font-semibold uppercase tracking-widest text-violet-300">
-                    Opportunity
-                  </span>
-                  <h3 className="mt-2 text-2xl font-bold leading-tight">{item.title}</h3>
-                </div>
-                <span className="shrink-0 rounded-2xl border border-violet-400/20 bg-violet-500/15 px-3 py-2 text-sm font-bold text-violet-100">
-                  {item.score}/10
+              <div className="mb-6">
+                <span className="text-xs font-semibold uppercase tracking-widest text-violet-300">
+                  Illustrative example
                 </span>
+                <h3 className="mt-2 text-2xl font-bold leading-tight">{item.title}</h3>
               </div>
 
               <div className="space-y-4 text-sm leading-6 text-gray-400">
@@ -328,13 +315,13 @@ export default function Home() {
                   <span className="font-semibold text-gray-200">Pain:</span> {item.pain}
                 </p>
                 <p>
-                  <span className="font-semibold text-gray-200">Evidence:</span> {item.evidence}
+                  <span className="font-semibold text-gray-200">Evidence to review:</span> {item.evidence}
                 </p>
                 <p>
                   <span className="font-semibold text-gray-200">MVP angle:</span> {item.mvp}
                 </p>
                 <p>
-                  <span className="font-semibold text-gray-200">Pricing angle:</span> {item.pricing}
+                  <span className="font-semibold text-gray-200">Pricing hypothesis to test:</span> {item.pricing}
                 </p>
               </div>
             </article>
@@ -379,33 +366,26 @@ export default function Home() {
       <section className="mx-auto max-w-7xl px-6 py-24">
         <div className="rounded-[2rem] border border-white/10 bg-[#0B1020] p-10 text-center shadow-2xl md:p-14">
           <p className="text-sm font-semibold uppercase tracking-widest text-violet-400">
-            Private beta app
+            Contact a Professional
           </p>
 
           <h2 className="mt-4 text-4xl font-bold tracking-tight md:text-5xl">
-            Already invited? Open your SaaSScout dashboard.
+            Already have an idea? Let us help you bring it to life.
           </h2>
 
           <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-gray-400">
-            Create scans, review scored opportunities, inspect evidence-backed
-            details, and save ideas you want to validate further.
+            Discuss a new idea, an opportunity you found, or an existing product
+            requirement. Eligible founders can prepare a draft in the workspace,
+            then send it through their email app or copy it manually. SaaSScout
+            does not send or store the inquiry.
           </p>
 
-          <div className="mt-8 flex flex-col justify-center gap-4 sm:flex-row">
-            <Link
-              href="/login"
-              className="rounded-xl bg-violet-600 px-6 py-3 font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500"
-            >
-              Open App
-            </Link>
-
-            <a
-              href="#beta-form"
-              className="rounded-xl border border-white/10 px-6 py-3 font-semibold text-gray-300 transition hover:bg-white/5 hover:text-white"
-            >
-              Join Waitlist
-            </a>
-          </div>
+          <p className="mx-auto mt-4 max-w-2xl text-lg leading-relaxed text-gray-400">
+            The SaaSScout owner reviews inquiries personally. Accepted web, SaaS,
+            mobile, and custom software projects are contracted and delivered
+            outside the app. Projects depend on feasibility, availability, and
+            an agreement on scope, price, timeline, and delivery terms.
+          </p>
         </div>
       </section>
 
@@ -420,33 +400,32 @@ export default function Home() {
           />
 
           <h2 className="text-4xl font-bold tracking-tight md:text-5xl">
-            Join the beta for evidence-assisted opportunity research.
+            SaaSScout Free Beta
           </h2>
 
           <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-gray-300">
-            Get early access to a market intelligence workflow for finding
-            recurring pain, reviewing evidence, and deciding which SaaS
-            opportunities deserve your next validation step.
+            {betaOpen
+              ? "Create a Free account to start your workspace. No invitation is required."
+              : betaStatus === "closed"
+                ? "Public Beta is currently closed. You can create an account. Workspace access requires existing Beta access."
+                : "Beta availability is temporarily unavailable. You can still sign in to check your access."}
           </p>
 
-          <div className="mx-auto mt-8 flex max-w-xl flex-col justify-center gap-4 sm:flex-row">
-            <Link
-              href="/login"
-              className="rounded-xl bg-violet-600 px-6 py-3 font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500"
-            >
-              Open App
-            </Link>
+          <p className="mx-auto mt-4 max-w-2xl text-gray-400">
+            Free Beta includes up to three Scan attempts and three Discovery attempts per UTC month.
+            Research availability depends on capacity.
+          </p>
 
-            <a
-              href="#beta-form"
+          <div className="mx-auto mt-8 flex max-w-xl flex-col items-center justify-center gap-4 sm:flex-row">
+            <Link
+              href="/register"
               className="rounded-xl border border-white/10 px-6 py-3 font-semibold text-gray-300 transition hover:bg-white/5 hover:text-white"
             >
-              Join Waitlist
-            </a>
-          </div>
-
-          <div id="beta-form">
-            <BetaSignupForm />
+              {betaOpen ? betaLabel : "Create an account"}
+            </Link>
+            <p className="text-sm text-gray-300">
+              Already have an account? <Link href="/login" className="font-semibold text-violet-200 underline">Sign in</Link>.
+            </p>
           </div>
         </div>
       </section>

@@ -1,10 +1,11 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { buildTrustedUserIntent, type TrustedUserIntent } from "./evidence-envelope.ts";
+import { buildTrustedUserIntent, createUntrustedEvidenceItem, type TrustedUserIntent } from "./evidence-envelope.ts";
 import { ingestScanEvidence, SCAN_EVIDENCE_INGESTION_VERSION, toEvidenceEnvelopeInputs, type ScanDiscoverContextInput, type ScanEvidenceFileInput, type ScanEvidenceIngestionResult, type ScanEvidencePublicErrorCode, type ScanExternalSnippetInput } from "./evidence-ingestion.ts";
 import { validateScanTrustedIntent } from "./trusted-intent.ts";
 import { computeProblemIntelligenceCalibration, computeProblemIntelligenceDiagnostics, generateProblemIntelligenceModelOutput, ProblemIntelligenceServiceError, problemIntelligenceTechnicalMetadata, validateProblemIntelligenceModelOutput, type ProblemIntelligenceModelOutput, type ProblemIntelligenceServiceInput } from "./problem-intelligence-service.ts";
 import { computeValidatedSolutionIntelligenceDiagnostics, generateSolutionIntelligenceModelOutput, SolutionIntelligenceServiceError, solutionIntelligenceTechnicalMetadata, validateSolutionIntelligenceModelOutput, type SolutionIntelligenceModelOutput, type SolutionIntelligenceServiceInput } from "./solution-intelligence-service.ts";
+import type { ScanReviewEvidence } from "./research-provenance.ts";
 import type { AnalyzeEvidenceOutput } from "./output-validation.ts";
 import type { ScanQualityDiagnostics } from "./quality-diagnostics.ts";
 import type { ScanCalibratedScore } from "./score-calibration.ts";
@@ -23,7 +24,7 @@ export type ScanWorkflowEvidenceSummary = Readonly<{ version: typeof SCAN_EVIDEN
 export type ScanWorkflowEvidenceArtifactReference = Readonly<{ evidenceId: string; sourceKind: import("./evidence-ingestion.ts").ScanEvidenceSourceKind; trustClass: import("./evidence-ingestion.ts").ScanEvidenceTrustClass; privacyClass: import("./evidence-ingestion.ts").ScanEvidencePrivacyClass; characterCount: number; truncated: boolean; extractionStatus: import("./evidence-ingestion.ts").ScanEvidenceExtractionStatus; contentHash: string }>;
 export type ScanWorkflowArtifactMappingContext = Readonly<{ evidenceManifest: readonly ScanWorkflowEvidenceArtifactReference[] }>;
 export type ScanWorkflowTechnicalContext = Readonly<{ workflowVersion: typeof SCAN_WORKFLOW_VERSION; evidenceIngestionVersion: typeof SCAN_EVIDENCE_INGESTION_VERSION; problemPromptVersion: string; problemModel: string; problemValidatorVersion: string; calibrationVersion: string; solutionIntelligenceVersion: string; solutionPromptVersion: string; solutionModel: string; startedAt: string; completedAt: string; totalDurationMs: number }>;
-export type ScanWorkflowResult = Readonly<{ version: typeof SCAN_WORKFLOW_VERSION; executionId: string; status: "completed"; startedAt: string; completedAt: string; intent: ScanWorkflowSafeIntent; evidence: ScanWorkflowEvidenceSummary; problemIntelligence: AnalyzeEvidenceOutput; problemDiagnostics: ScanQualityDiagnostics; problemCalibration: ScanCalibratedScore; solutionIntelligence: SolutionIntelligenceResult; solutionDiagnostics: SolutionIntelligenceDiagnostics; processingHistory: readonly ScanWorkflowStageRecord[]; technicalContext: ScanWorkflowTechnicalContext; artifactMappingContext: ScanWorkflowArtifactMappingContext }>;
+export type ScanWorkflowResult = Readonly<{ version: typeof SCAN_WORKFLOW_VERSION; executionId: string; status: "completed"; startedAt: string; completedAt: string; intent: ScanWorkflowSafeIntent; evidence: ScanWorkflowEvidenceSummary; problemIntelligence: AnalyzeEvidenceOutput; problemDiagnostics: ScanQualityDiagnostics; problemCalibration: ScanCalibratedScore; solutionIntelligence: SolutionIntelligenceResult; solutionDiagnostics: SolutionIntelligenceDiagnostics; processingHistory: readonly ScanWorkflowStageRecord[]; technicalContext: ScanWorkflowTechnicalContext; reviewEvidence: readonly ScanReviewEvidence[]; artifactMappingContext: ScanWorkflowArtifactMappingContext }>;
 export type ScanWorkflowFailureResult = Readonly<{ diagnostics?: import("./solution-intelligence-service.ts").SolutionGroundingFailureDiagnostics; version: typeof SCAN_WORKFLOW_VERSION; executionId: string; status: "failed"; startedAt: string; completedAt: string; error: Readonly<{ code: ScanWorkflowErrorCode; stage: ScanWorkflowStage; message: "The Scan workflow could not safely complete."; statusClass: string; causeCategory?: string }>; processingHistory: readonly ScanWorkflowStageRecord[] }>;
 export type ScanWorkflowDependencies = Readonly<{ now(): Date; createExecutionId(): string; ingestEvidence(input: Omit<ScanWorkflowInput, "intent">): Promise<ScanEvidenceIngestionResult>; generateProblemModelOutput(input: ProblemIntelligenceServiceInput): Promise<ProblemIntelligenceModelOutput>; validateProblemModelOutput(input: ProblemIntelligenceServiceInput, modelOutput: ProblemIntelligenceModelOutput): AnalyzeEvidenceOutput; computeProblemDiagnostics(input: ProblemIntelligenceServiceInput, output: AnalyzeEvidenceOutput): ScanQualityDiagnostics; computeProblemCalibration(output: AnalyzeEvidenceOutput, diagnostics: ScanQualityDiagnostics): ScanCalibratedScore; generateSolutionModelOutput(input: SolutionIntelligenceServiceInput): Promise<SolutionIntelligenceModelOutput>; validateSolutionModelOutput(input: SolutionIntelligenceServiceInput, modelOutput: SolutionIntelligenceModelOutput): SolutionIntelligenceResult; computeSolutionDiagnostics(output: SolutionIntelligenceResult): SolutionIntelligenceDiagnostics }>;
 
@@ -91,16 +92,23 @@ export async function executeScanWorkflow(input: ScanWorkflowInput, authorizatio
     runSyncStage(rec, "received", () => undefined);
     runSyncStage(rec, "authenticated", () => undefined);
     const intent = runSyncStage(rec, "input_validated", () => validateScanWorkflowIntent(input.intent));
-    const ing = await runStage(rec, "evidence_ingested", () => deps.ingestEvidence({ pastedEvidence: input.pastedEvidence, files: input.files, externalSnippets: input.externalSnippets, discoverContext: input.discoverContext }));
+    const ing = await runStage(rec, "evidence_ingested", async () => {
+      const evidence = await deps.ingestEvidence({ pastedEvidence: input.pastedEvidence, files: input.files, externalSnippets: input.externalSnippets, discoverContext: input.discoverContext });
+      if (evidence.totals.independentSourceCount === 0) {
+        throw new ScanWorkflowError("scan_workflow_evidence_failed", "evidence_ingested", "4xx");
+      }
+      return evidence;
+    });
+    const ingestedAt = deps.now().toISOString();
     const env = toEvidenceEnvelopeInputs(ing);
     const trusted: TrustedUserIntent = buildTrustedUserIntent({ market: intent.market ?? intent.niche, audience: intent.audience, region: intent.region });
-    const problemInput: ProblemIntelligenceServiceInput = { intent: trusted, evidence: env.evidence, allowedEvidenceIds: env.allowedEvidenceIds };
+    const problemInput: ProblemIntelligenceServiceInput = { intent: trusted, evidence: env.evidence, allowedEvidenceIds: env.allowedEvidenceIds, derivedAnalysis: env.derivedAnalysis };
     let rawProblem: ProblemIntelligenceModelOutput | undefined = await runStage(rec, "problem_intelligence_started", () => deps.generateProblemModelOutput(problemInput));
     const problemOutput = runSyncStage(rec, "problem_intelligence_validated", () => deps.validateProblemModelOutput(problemInput, rawProblem as ProblemIntelligenceModelOutput));
     rawProblem = undefined;
     const problemDiagnostics = runSyncStage(rec, "problem_diagnostics_computed", () => deps.computeProblemDiagnostics(problemInput, problemOutput));
     const problemCalibration = runSyncStage(rec, "problem_calibration_computed", () => deps.computeProblemCalibration(problemOutput, problemDiagnostics));
-    const solutionInput: SolutionIntelligenceServiceInput = { intent: trusted, evidence: env.evidence, allowedEvidenceIds: env.allowedEvidenceIds, derivedProblemContext: buildDerivedProblemContext(problemOutput) };
+    const solutionInput: SolutionIntelligenceServiceInput = { intent: trusted, evidence: env.evidence, allowedEvidenceIds: env.allowedEvidenceIds, derivedProblemContext: buildDerivedProblemContext(problemOutput), derivedDiscoveryContext: env.derivedAnalysis };
     let rawSolution: SolutionIntelligenceModelOutput | undefined = await runStage(rec, "solution_intelligence_started", () => deps.generateSolutionModelOutput(solutionInput));
     const solutionOutput = runSyncStage(rec, "solution_intelligence_validated", () => deps.validateSolutionModelOutput(solutionInput, rawSolution as SolutionIntelligenceModelOutput));
     rawSolution = undefined;
@@ -110,7 +118,19 @@ export async function executeScanWorkflow(input: ScanWorkflowInput, authorizatio
     const problemTechnicalMetadata = problemIntelligenceTechnicalMetadata(problemInput, problemCalibration);
     const solutionTechnicalMetadata = solutionIntelligenceTechnicalMetadata(solutionInput);
     const technicalContext = Object.freeze({ workflowVersion: SCAN_WORKFLOW_VERSION, evidenceIngestionVersion: ing.version, problemPromptVersion: problemTechnicalMetadata.promptVersion, problemModel: problemTechnicalMetadata.model, problemValidatorVersion: problemTechnicalMetadata.validatorVersion, calibrationVersion: problemCalibration.version, solutionIntelligenceVersion: solutionTechnicalMetadata.solutionIntelligenceVersion, solutionPromptVersion: solutionTechnicalMetadata.promptVersion, solutionModel: solutionTechnicalMetadata.model, startedAt: startedAt.toISOString(), completedAt: completedAt.toISOString(), totalDurationMs: Math.max(0, completedAt.getTime() - startedAt.getTime()) });
-    return Object.freeze({ version: SCAN_WORKFLOW_VERSION, executionId, status: "completed", startedAt: startedAt.toISOString(), completedAt: completedAt.toISOString(), intent, evidence: evidenceSummary(ing), problemIntelligence: problemOutput, problemDiagnostics, problemCalibration, solutionIntelligence: solutionOutput, solutionDiagnostics, processingHistory: rec.history(), technicalContext, artifactMappingContext: Object.freeze({ evidenceManifest: evidenceManifest(ing) }) });
+    const reviewEvidence = ing.evidenceItems.filter((item) => ing.independentEvidenceIds.includes(item.evidenceId)).map((item) => {
+      const bounded = createUntrustedEvidenceItem({ evidenceId: item.evidenceId, content: item.normalizedContent });
+      return {
+        evidenceId: bounded.evidenceId,
+        sourceKind: item.sourceKind,
+        origin: item.provenance.origin,
+        title: item.title ?? item.originalFilename,
+        excerpt: bounded.normalizedContent,
+        excerptTruncated: item.truncated || bounded.truncated,
+        ingestedAt,
+      };
+    });
+    return Object.freeze({ version: SCAN_WORKFLOW_VERSION, executionId, status: "completed", reviewEvidence, startedAt: startedAt.toISOString(), completedAt: completedAt.toISOString(), intent, evidence: evidenceSummary(ing), problemIntelligence: problemOutput, problemDiagnostics, problemCalibration, solutionIntelligence: solutionOutput, solutionDiagnostics, processingHistory: rec.history(), technicalContext, artifactMappingContext: Object.freeze({ evidenceManifest: evidenceManifest(ing) }) });
   } catch (e) {
     const err = mapError(e, rec.activeStage() ?? "failed");
     if (rec.activeStage()) rec.fail(rec.activeStage() as ScanWorkflowStage, err.code);

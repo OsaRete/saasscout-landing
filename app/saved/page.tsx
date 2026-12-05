@@ -323,9 +323,9 @@ export default function SavedIdeasPage() {
                           Saved {getSavedDate(opportunity.id)}
                         </span>
 
-                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
+                        {opportunity.difficulty && <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
                           {opportunity.difficulty} difficulty
-                        </span>
+                        </span>}
 
                         <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300">
                           {opportunity.pricing}
@@ -381,7 +381,7 @@ export default function SavedIdeasPage() {
                     </Link>
 
                     <Link
-                      href={`/validation/new?sourceType=saved_idea&sourceId=${encodeURIComponent(savedIdea.id)}&label=${encodeURIComponent(opportunity.title)}&description=${encodeURIComponent(opportunity.pain || "")}`}
+                      href={`/validation/new?sourceType=saved_idea&sourceId=${encodeURIComponent(savedIdea.id)}`}
                       className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-5 py-3 text-center font-semibold text-cyan-100 hover:bg-cyan-400/20"
                     >
                       Validate idea

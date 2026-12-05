@@ -16,7 +16,7 @@ Read the existing audit, membership rollout/rollback guide, Validation release/d
 
 `application_beta_member(uuid)` now checks persisted Auth state: confirmed email, nonanonymous identity, no Auth deletion, no current Auth ban, no application suspension and no deletion-review hold. It serves authenticated `application_beta_access()`, all 31 existing restrictive browser policies, protected APIs and scheduled Weekly recipients. Owner predicates/grants remain necessary. Email/OAuth user metadata, payment, signup and frontend state cannot confer administration. OAuth must result in a confirmed Auth identity; an external provider handshake is not claimed by local tests. Password recovery remains independent.
 
-There is one database-owner-controlled, default-false `application_beta_release.open_free_beta` launch gate. It prevents the incomplete spending boundary from becoming public. Once separately authorized launch requirements are satisfied and this single gate is opened, every eligible verified user is admitted automatically, including new registrations: no invitation, individual admission row or subscription is necessary. Missing gate state denies. The application service role can read, but cannot change, this gate.
+The default-false `application_beta_release.open_free_beta` launch gate is operated by the database owner. Opening it admits every eligible verified user automatically, including new registrations, without requiring an invitation, individual admission row, or subscription. Missing gate state denies. The application has no route that writes the gate.
 
 `application_user_access.owner_administrator` is a separate default-false bit. It preserves existing internal-tester role/activity/expiry/unlimited fields and the founder's existing Auth identity. Administrator assignment bypasses individual Scan and Discovery limits only; it never bypasses ownership, account status, Validation release gates or the required dependent global provider budget. Existing unexpired tester unlimited Scan entitlements remain independent.
 
@@ -198,3 +198,324 @@ Revoke early with
 With public Beta closed, the same session loses workspace access on its next
 admission check. Auth and previously created records remain available to their
 respective recovery and retention processes. Revoke test publications separately.
+
+## BETA-01 local admission
+
+The Docker database for `saasscout-landing` uses the existing gate for invitation-free
+local admission. Confirm the active stack, the expected migration ledger, and that
+the browser and server point to `http://127.0.0.1:54321`. Confirm that the database
+spending policy has `enabled=false` and `weekly_max_executions=0` and that the app
+has `WEEKLY_SCHEDULED_GENERATION_ENABLED=false`. The local change is:
+
+```sh
+docker exec -i supabase_db_saasscout-landing psql -X -U postgres -d postgres \
+  -v ON_ERROR_STOP=1 -c 'UPDATE public.application_beta_release SET open_free_beta=true WHERE singleton AND NOT open_free_beta RETURNING open_free_beta;'
+```
+
+The operation updates one existing row. It creates no invitation, access-role
+assignment, or entitlement. The public admission default remains false in the
+migration chain. Sign in at `http://localhost:3000/login`, confirm that the
+Intelligence Control Center and history load, and refresh the Dashboard to
+confirm the session persists. Keep using the same app origin during the test.
+
+To reverse the local change and restore invitation-based admission, run:
+
+```sh
+docker exec -i supabase_db_saasscout-landing psql -X -U postgres -d postgres \
+  -v ON_ERROR_STOP=1 -c 'UPDATE public.application_beta_release SET open_free_beta=false WHERE singleton AND open_free_beta RETURNING open_free_beta;'
+```
+
+Refresh a workspace page to recheck admission. Existing eligible named grants
+continue to apply. The privacy migration remains in force. This operation is
+for the local Docker stack only. Hosted admission requires separate acceptance.
+
+## BETA-02 onboarding and local Auth
+
+The Landing page reads the singleton release state on each request. When the gate
+is open, Join Free Beta links to `/register`. Closed Beta still allows account
+creation for named admission. Creating an Auth account does not grant workspace
+access. The former Landing waitlist form is retired and its stored records are
+preserved. Account confirmation, login, and Google all reach the same workspace
+gate. The existing Auth profile trigger supplies ordinary Free entitlements.
+
+### Callback contract
+
+Use `http://localhost:3000` as the local app and Supabase Auth Site URL and
+`http://localhost:3000/auth/callback` as the exact additional redirect. The
+Supabase API remains on its own loopback port. The loopback IP address and
+`localhost` are separate browser origins with separate sessions and PKCE
+verifiers. Start and finish the flow at the same origin and in the same browser
+profile. Open email links in the browser that requested them. If confirmation
+succeeds on another browser, sign in there with the confirmed account. Request a
+fresh recovery link if a verifier is missing or the link is expired. A new
+pending Auth flow in the same browser can replace the previous verifier.
+
+The browser exchanges a one-time Auth code at `/auth/callback`. Session persistence
+and renewal use Supabase's browser client. The callback uses fixed internal
+destinations, discards callback parameters from the address bar, and only shows
+the password update form after a successful recovery exchange. Previously issued
+links to `/update-password` lead to the reset request so the user can obtain a new
+link. Google falls back to email when the provider is disabled or its
+availability check fails. Hosted Google sign-in requires a real handshake in
+BETA-07.
+
+The checked-in config sets the local Site URL and callback. These settings are
+loaded when the local Auth container starts. The existing local Studio switch
+is a separate machine customization. For acceptance, enable email confirmation
+in a disposable stack with Mailpit. The active stack can retain its existing
+autoconfirm setting until a separately planned local restart.
+
+### Repeatable local acceptance
+
+1. Use unlinked disposable Supabase CLI workdirs. Set the project IDs to
+   `beta02-fresh` and `beta02-upgrade`. Give them unique local ports, including
+   API, database, and Mailpit on 56721/56722/56724 for fresh and
+   56621/56622/56624 for upgrade. The fresh stack starts with all migrations.
+   Start the upgrade stack through BETA-01 only. In the fresh fixture set
+   `auth.email.enable_confirmations = true`, use the built-in Mailpit, and
+   raise the fixture's local email limit as needed for test accounts.
+2. Verify each Docker container label, workdir, CLI status target, and the
+   disabled spending policy. Use a clean app workdir with only the fresh
+   fixture's Supabase environment, no provider keys, and Weekly scheduling
+   disabled. Build and run the app on `127.0.0.1:56800`. The Chromium test
+   maps `localhost:3000` to that listener and verifies the resolved port.
+3. Run `node scripts/beta02-admission-db.mjs upgrade <upgrade-workdir>` and
+   `BETA02_APP_ACCEPTANCE=1 node scripts/beta02-admission-db.mjs fresh <fresh-workdir>`.
+   The script requires the approved local fixture names, checks the target,
+   and returns its release gate to closed. It applies the grant migration
+   only to the named upgrade fixture.
+4. Use the database owner to open the verified fresh fixture gate. Run
+   `BETA02_DISPOSABLE_BROWSER=1 npx playwright test e2e/beta02-auth.spec.ts --project=chromium --workers=1`.
+   Set `BETA_ACCEPTANCE_CHROMIUM` if using an installed Chromium/Chrome.
+   Run with synthetic addresses and Mailpit. Close or stop the fixture after
+   testing. The active development stack requires separate approval before
+   applying the BETA-02 migration.
+
+The release gate remains a database-owner operation. Use the targeted
+`UPDATE ... WHERE singleton ... RETURNING open_free_beta` shown above against the
+independently verified database. The BETA-02 migration gives application
+`service_role` read-only access to this table. Browser roles have no grant.
+Verify the updated state before switching traffic or changing any separate
+spending, scheduling, or sharing controls.
+
+## BETA-03 Scan and Discovery evidence
+
+Discovery publishes a candidate only when it has a supporting external citation.
+The server matches the ID and verbatim excerpt against the snippets supplied to
+the model. It groups repeated URLs and copied text for coverage, and preserves
+separate excerpts when they report different experiences. Citation relevance and
+the relationship to a claim still require review. Existing history without
+structured provenance shows the original note with unknown attribution.
+
+Discovery labels its proposals as hypotheses and shows alternative workflows,
+unknowns, and a next test. An empty search or a response with no supportable
+candidate gives an insufficient-evidence result. A total retrieval failure
+reports a research failure. A report with one supporting source group or a cited
+contradiction hides numerical prioritization. Where shown, the score is a model
+estimate. Scan uses its existing evidence-support heuristic and distinguishes
+AI inference from source-linked analysis.
+
+Deep Scan links use a Discovery problem ID. Every read and submission verifies
+the founder and the parent Discovery run on the server. Only attributed,
+original snippets can enter the Scan evidence envelope from Discovery. Summaries
+and solution proposals enter the derived context. A historical Discovery without
+structured excerpts requires original evidence from the founder. Older
+query-string research links leave the evidence field empty. Weekly's Scan link
+opens the manual form while a dedicated Weekly handoff remains for BETA-05.
+
+The migration adds nullable research JSON to `discovered_problems` and
+`evidence_analysis`. The old text and numeric columns cannot represent multiple
+citations, claim references, separate retrieval and publication times, or
+versioned grounding. Existing owner and admission RLS controls cover both
+columns. Scan stores the same bounded evidence text used in the prompts for
+citation review, up to 6,000 characters per source. The result indicates
+partial source text. Scan also stores the originating Discovery IDs
+when present, the validated claim map, and workflow metadata. It does not store
+another copy of the uploaded file. Publication dates are unknown when a
+provider did not report them. Historical rows keep their IDs and nullable
+provenance. Advanced shared persistence and promotion remain deferred.
+
+### Local acceptance
+
+Use independent, unlinked Supabase fixtures. The browser runner expects project
+`beta03-fresh` on ports 56921 and 56922, with all migrations applied. An upgrade
+fixture starts with the 55 migrations through BETA-02 on its own ports. Insert
+synthetic history, save a row comparison, then run
+`supabase migration up --local --workdir "$fixture"` after verifying its
+Docker labels, workdir, and loopback database port. Compare the old rows and
+IDs, and verify that their new fields are null. Apply the migration to the
+active development database only after operator approval.
+
+Run `tests/support/beta03-provenance-db.sql` through Docker `psql` on each
+verified disposable database. The script rolls back its synthetic owner and
+admission fixtures. It checks open and closed admission, cross-owner reads,
+read-only browser access, and BETA-01 quarantine.
+
+Save the output of `supabase status --workdir "$fixture" --output-format json`
+to the fresh fixture's private `status.json`. In a separate copy of the repo
+with dependencies installed and no environment files, run
+`node scripts/beta03-browser.mjs "$fixture"`. Set `BETA_ACCEPTANCE_CHROMIUM`
+when using a system Chromium executable. The runner builds the app, starts it
+on loopback port 3100, and uses transport mocks for provider traffic. Simulated
+reservations reside in the disposable ledger, and the runner closes admission
+and disables dispatch in the fixture when it exits.
+
+Test the retired `POST /api/scan/acceptance` route with the Scan workflow flag
+off and on under the fixture spending policy. It returns HTTP 410 and cannot
+reserve slots or create Scan rows. The canonical route checks usable evidence
+before admission. Before BETA-06 integration, enable
+`SCAN_SERVER_WORKFLOW_ENABLED=true` only in a migrated disposable app and
+verify a normal Free account with mocked providers. Keep the artifact shadow
+disabled. BETA-07 must verify the hosted migration and configuration before
+starting an approved Scan rollout with bounded spending.
+
+- In the mocked browser, run Discovery, review the source links and conflicting
+  excerpt, reload history, and open Deep Scan. Confirm the URL contains only the
+  ID and the results show original excerpts separately from AI interpretations.
+- In the fixture, submit a manual Scan, view its processing state, resubmit and
+  reopen the same result. Open an opportunity and save it. Check a second
+  Free user cannot retrieve the first user's handoff, excerpts, or history.
+- On the active local app at `http://localhost:3000`, safe checks include
+  signing in, reopening existing history and saved ideas, and verifying that
+  legacy Scan links leave evidence blank. Use the mocked fixture for generation.
+
+### BETA-07 live quality review
+
+Use OpenRouter `openai/gpt-4.1-mini` after operator approval. Run three Scan
+cases and three Discovery cases with synthetic research. Include a well
+supported workflow problem, a sparse or empty collection, and a conflict with
+syndicated copies. Feed Discovery deterministic snippets through the search
+fixture and keep X disabled during the model comparison. Budget up to six
+Scan model requests and at most six Discovery model requests for each prompt
+version, including bounded replacement. Comparing both versions has a hard cap
+of 24 model requests. Use no paid search requests for the model comparison. Use provider
+token usage and the approved current input and output prices to estimate and
+reconcile model cost. Set a cost ceiling before dispatch. Run hosted search
+and billing checks as separate acceptance steps.
+
+For every result, a reviewer must trace each material observation to the input,
+check that alternative explanations and contradictions survive, and verify that
+duplicates do not increase evidence coverage. Demand, pricing, growth and
+market size stay unknown unless supported. Require a segment-specific
+description, a hypothesis that differs from the current workflow, and a next
+test with an observable outcome. Sparse or contradictory inputs must support an
+inconclusive outcome when appropriate. Fail the run for an invented quote,
+unsupported factual market claim, private-context leak, or request-budget
+overrun. Compare before and after outputs with the same fixtures and retain
+the reviewer notes. Mocked cases establish the contract behavior only.
+
+## BETA-05 centralized Weekly Intelligence
+
+The centralized edition contract supersedes the per-founder Weekly generation
+and schedule described in earlier acceptance sections. One published edition
+is shared by eligible readers, including the owner administrator. The editor
+uses an approved public-source allowlist and previously published editorial
+history. Existing private reports remain owner-scoped.
+
+Apply the reviewed BETA-05 migration before deploying its reader. Keep old
+scheduler ingress and spending contained during the transition. Follow the
+[Weekly migration checkpoint and hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md)
+for release switches, Monday schedules, source review, capacity, recovery and
+BETA-07 live evaluation. The [migration checkpoint](./BETA05_MIGRATION_CHECKPOINT.md)
+records the exact revised digest, active-local backup and paginated archive.
+The [formal BETA-05 closure record](./BETA05_FINAL_CLOSURE.md) records operator
+acceptance, the Scan handoff correction, scoped removal of all 13 demonstration
+editions and the verified empty archive. Weekly reader access remains available
+to eligible local founders.
+
+## BETA-06 integrated product acceptance
+
+**Formally closed.** The product owner accepted BETA-06A, BETA-06B and
+BETA-06C. The accepted local application candidate is
+`c2802bedeac893bcf7d246f4376ae6bd7cf7ae77`. Zero confirmed local P0 or P1
+blockers remain. [Formal closure record](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06-formal-closure)
+
+### Reuse eligible original Weekly sources in Scan
+
+The product owner approved reusing original source material from real,
+published Weekly editions so founders can review eligible excerpts already
+held by SaaSScout without copying them manually. BETA-06B groups identifiable
+copies before Scan assigns evidence IDs and preserves the original links.
+Preview and submission use the same server-side grouping. Require more
+founder-provided evidence when eligible material falls short of the existing
+Scan gate. BETA-07 verifies provenance, approved source usage and live quality
+with the first real reviewed edition. [Local assessment and correction](./BETA06_INTEGRATED_ACCEPTANCE.md)
+
+Keep AI interpretations and editorial hypotheses separate from independent
+source evidence. Exclude synthetic material, unauthorized private research
+and private Validation evidence from other founders. Account for common
+origins and duplicates before assessing corroboration. Keep human evidence
+qualification, explicit founder review and submission, existing quota and
+spending controls, and disabled advanced Data Moat unchanged. Navigation
+alone consumes zero Scan quota and starts no execution.
+
+### Contact a Professional
+
+The product owner accepted the local sidebar flow. It prepares a consented
+email draft for the configured fixed mailbox and offers manual copy. SaaSScout
+neither sends nor stores the inquiry. In BETA-07, verify native desktop and
+mobile email handlers, the manual copy fallback, the intended recipient, and
+actual receipt of one separately authorized test message. Confirm the UI
+describes draft preparation and leaves delivery confirmation to the mail flow.
+
+### BETA-06C landing page acceptance
+
+Review the landing page hero and value proposition on desktop and mobile.
+Confirm descriptions of Discovery, Scan, Weekly Intelligence, Validation and,
+where relevant, Contact a Professional. Check that CTAs, buttons and links
+serve the current journey, including privacy, terms and contact navigation.
+Verify Free Beta positioning, plan limits and availability. Review testimonials,
+metrics, guarantees and claims about deferred capabilities against available
+evidence. Keep the review focused on accurate content and usable navigation.
+Hosted public admission remains closed until BETA-07 acceptance.
+
+BETA-06C found material issues in public product claims and release-state
+copy. The operator authorized the focused correction batch. The assessment
+records the original findings, CTA dispositions and production approval
+sequence. [BETA-06C review](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06c-final-local-acceptance-and-landing-review)
+
+The owner approved the focused landing corrections and confirmed personal
+handling and external fulfillment for separately contracted development.
+The landing now leads with “From idea to product. We do it for you.” and
+discloses that professional development is quoted separately. “Join the
+Free Beta” leads to registration while open. “Beta access” leads to the
+access section while closed or unavailable. The protected inquiry prepares
+a draft and offers manual copy to the definitive recipient,
+`cedeomartineze@gmail.com`. Native mail handling and verified receipt
+remain BETA-07 checks. The owner manually accepted the corrected landing
+and verified the same recipient in the generated draft and manual copy,
+with subject “SaaSScout project inquiry.” The owner's observation that both
+landing CTAs appeared to lead to login is a non-blocking local finding with
+an unconfirmed cause. BETA-07B includes the signed-out hosted check.
+[Final operator acceptance](./BETA06_INTEGRATED_ACCEPTANCE.md#beta-06-formal-closure)
+
+### Deferred verification debt
+
+Track standalone B4.3 runner compatibility, 164 inherited test-file
+TypeScript diagnostics, four opt-in tests, tracked Scan Artifact database
+checks and three inherited ESLint warnings outside the BETA-06C acceptance scope.
+
+## BETA-07 production acceptance and public admission
+
+Keep public Open Beta admission closed until all four pillars pass production
+acceptance and at least one real, reviewed, valid Weekly edition is published.
+Each of the following blocks requires separate operator authorization. BETA-06
+closure authorizes the local documentation commit. BETA-07 has yet to start.
+
+### BETA-07A — Production infrastructure and protected release
+
+- Review the accepted application SHA, documentation-only closure, exact Git change set and current-HEAD checks. Confirm a verified hold for automatic Preview and Production. Obtain separate approval for Git integration and the protected Vercel deployment and promotion plan, including exact target and recovery artifact.
+- Verify the intended hosted Supabase project, backup, restore and rollback readiness. Reconcile the hosted migration ledger, approved digests, grants, RLS and integrity guards. With separate migration approval, apply only reviewed pending migrations in dependency order before promoting a dependent build. Verify PostgREST visibility and preserve privately owned history.
+- Review Production and Preview environment settings, secret scopes, feature flags, HTTPS origins and forwarded-header trust. Verify Cloudflare settings, the approved canonical domain and redirects, alias protection and the Vercel origin. Keep public admission, paid dispatch, Weekly generation and publication, and advanced Data Moat off while establishing the protected baseline. Protect legacy deployments and contain old Cron and paid ingress before the transition. Verify the rollback or forward-recovery procedure.
+
+### BETA-07B — Live quality and hosted acceptance
+
+- Use the protected candidate accepted in BETA-07A. Verify hosted Auth and onboarding, real email confirmation and recovery, Google OAuth, and hosted Validation consent, ownership, revocation, retention, support and kill switches for all six methods.
+- Start the landing CTA check signed out. Exercise the open admission path in a controlled hosted scope while public admission remains closed. **Join the Free Beta** must support new-user registration, and **Login** must support existing-user authentication. Confirm that closed and unavailable states preserve restrictions. Check for unexpected redirects or admission bypass. An open-state registration failure blocks public admission.
+- Before live dispatch, obtain separate approval for provider access and permitted sources, current prices, monetary and request ceilings, and retry and concurrency bounds. Run the existing bounded Scan and Discovery quality plans. Review traceable provenance, evidence sufficiency, counterevidence and quota and spending controls. Reconcile actual provider charges with the ledger. Verify controlled Weekly generation and editorial quality, including attributable sources, supporting and contradicting evidence, honest uncertainty and useful next steps.
+- Verify native desktop and mobile professional email handling, manual copy, draft wording and the intended recipient. Obtain separate authorization for one controlled inquiry and verify mailbox receipt. Local Beta acceptance establishes draft preparation.
+
+### BETA-07C — Activation and Open Beta launch
+
+- Requires protected infrastructure, hosted acceptance and the approved Weekly sources and spending envelope. Verify authenticated scheduler delivery and recovery, controlled retries and concurrency, safe holdback, and legacy deployment containment. Keep Monday 06:00 `America/Bahia` as the publication target. [Weekly hosted runbook](./BETA05_WEEKLY_INTELLIGENCE.md#hosted-transition-and-live-evaluation)
+- Obtain operator approval to publish the first real, reviewed, valid Weekly edition while admission is closed. Verify its reader, archive and Weekly-to-Scan handoff. Complete final production acceptance of Discovery, Scan, Weekly Intelligence and Validation. Obtain explicit final product owner approval before opening public admission, with recovery controls available.

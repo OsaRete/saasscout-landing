@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -48,6 +47,7 @@ const env = {
   BETA_ACCEPTANCE_EGRESS_LOG: resolve(workdir, "browser-egress.log"),
   BETA_ACCEPTANCE_PROVIDER_LOG: resolve(workdir, "browser-provider.log"),
   BETA_ACCEPTANCE_BROWSER: "1",
+  BETA_MEMBERSHIP_FIXTURE_ID: connection.fixture_id,
   BETA_ACCEPTANCE_CHROMIUM: process.env.BETA_ACCEPTANCE_CHROMIUM,
 };
 function docker(args, input) {
@@ -146,28 +146,8 @@ ROLLBACK;`);
     }
     await runBrowser(specs);
 
-    const weeklyEmail = `weekly-${connection.fixture_id}-${randomBytes(4).toString("hex")}@example.test`;
-    const weeklyPassword = randomBytes(24).toString("base64url");
-    const admin = createClient(connection.API_URL, connection.SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await admin.auth.admin.createUser({
-      email: weeklyEmail, password: weeklyPassword, email_confirm: true,
-    });
-    assert.equal(error, null, "Disposable Weekly founder setup failed");
-    const weeklyUserId = data.user?.id;
-    assert.match(weeklyUserId, /^[0-9a-f-]{36}$/);
-    sql(`INSERT INTO public.application_user_access
-      (user_id,access_role,is_active,unlimited_scans,owner_administrator)
-      VALUES ('${weeklyUserId}','beta_member',false,false,true);
-      UPDATE public.user_profiles SET weekly_intelligence_enabled=(user_id='${weeklyUserId}');`);
-    await runBrowser(["e2e/beta-disposable-weekly.spec.ts"], {
-      WEEKLY_SCHEDULED_GENERATION_ENABLED: "true",
-      CRON_SECRET: randomBytes(32).toString("hex"),
-      BETA_ACCEPTANCE_WEEKLY_USER_ID: weeklyUserId,
-      BETA_ACCEPTANCE_WEEKLY_EMAIL: weeklyEmail,
-      BETA_ACCEPTANCE_WEEKLY_PASSWORD: weeklyPassword,
-    });
+    // Centralized Weekly has its own fixture and production-build acceptance launcher.
+
   }
 } finally {
   sql(`UPDATE public.application_beta_release SET open_free_beta = false;

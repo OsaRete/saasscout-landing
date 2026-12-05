@@ -5,11 +5,15 @@ import { commercialIntentTemplate } from "../lib/validation/commercial-intent";
 import { externalMvpTemplate } from "../lib/validation/external-mvp";
 import { LANDING_CONSENT } from "../lib/validation/landing-pages";
 import { prototypeTemplate } from "../lib/validation/prototypes";
+import { checkParticipantReceipt } from "./beta04-participant-support";
 
 // Next emits localhost as its request origin when bound to loopback.
 const app = "http://localhost:3100";
 const backend = "http://127.0.0.1:56321";
-test.use({ launchOptions: { executablePath: process.env.BETA_ACCEPTANCE_CHROMIUM },
+test.use({ launchOptions: { executablePath: process.env.BETA_ACCEPTANCE_CHROMIUM,
+  args: process.env.BETA04_DISPOSABLE_BROWSER === "1"
+    ? ["--disable-background-networking", "--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=localhost;127.0.0.1"] : [],
+  },
   viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
 test.skip(process.env.BETA_ACCEPTANCE_BROWSER !== "1", "Run via the owned disposable fixture launcher");
 
@@ -25,7 +29,7 @@ async function fixture(page: Page, family: string) {
     const client = createClient(backend, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, options);
     const login = await client.auth.signInWithPassword({ email, password });
     expect(login.error).toBeNull();
-    return { id: created.data.user!.id, email, password, headers: { Authorization: `Bearer ${login.data.session!.access_token}` } };
+    return { id: created.data.user!.id, email, password, client, headers: { Authorization: `Bearer ${login.data.session!.access_token}` } };
   }
   const owner = await founder();
   const stranger = await founder();
@@ -38,29 +42,33 @@ async function fixture(page: Page, family: string) {
     [app, backend].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort(),
   );
   async function study(ownerId: string) {
-    async function rpc(name: string, args: Record<string, unknown>) {
-      const { data, error } = await admin.rpc(name, { p_owner_id: ownerId, ...args });
-      expect(error).toBeNull();
-      return data;
+    const founder = ownerId === owner.id ? owner : stranger;
+    async function command(path: string, data: Record<string, unknown>) {
+      const response = await page.request.post(`${app}/api/validation/${path}`, {
+        headers: founder.headers, data, maxRedirects: 0,
+      });
+      // A successful API call also verifies these founder actions require no internal grant.
+      expect(response.status()).toBe(200);
+      return (await response.json()).data;
     }
-    const subject = await rpc("validation_create_subject", {
-      p_creation_origin: "user_entered", p_label: "Disposable validation study", p_context_snapshot: {},
+    const subject = await command("subjects", {
+      creationOrigin: "user_entered", label: "Disposable validation study", contextSnapshot: {},
     });
-    const hypothesis = await rpc("validation_create_hypothesis", {
-      p_subject_id: subject.id, p_target_segment: "Operators", p_problem_claim: "Reporting is slow",
-      p_expected_observable_behavior: "Manual reconciliation", p_commercial_assumption: null,
-      p_support_criteria: ["Repeats weekly"], p_contradiction_criteria: ["Automatic"],
-      p_inconclusive_criteria: ["Unknown"], p_scope_included: [], p_scope_excluded: [],
+    const hypothesis = await command(`subjects/${subject.id}/hypotheses`, {
+      targetSegment: "Operators", problemClaim: "Operators report slow weekly reconciliation",
+      expectedObservableBehavior: "Manually compare two spreadsheets",
+      supportCriteria: ["Repeats the task weekly"], contradictionCriteria: ["The task is fully automated"],
+      inconclusiveCriteria: ["Has not handled reports"], scope: { included: [], excluded: [] },
     });
-    const experiment = await rpc("validation_create_experiment", {
-      p_subject_id: subject.id, p_hypothesis_version_id: hypothesis.version.id, p_family: family,
-      p_target_audience: ["Operators"], p_collection_method: "Private acceptance fixture", p_design_snapshot: {},
-      p_screening_criteria: [], p_consent_privacy_mode: family === "customer_interview" ? "anonymous_notes" : "identified_with_explicit_consent",
+    const experiment = await command(`subjects/${subject.id}/experiments`, {
+      hypothesisVersionId: hypothesis.version.id, family,
+      targetAudience: ["Operators"], collectionMethod: "Private acceptance fixture", designSnapshot: {},
+      screeningCriteria: [], consentPrivacyMode: family === "customer_interview" ? "anonymous_notes" : "identified_with_explicit_consent",
     });
     const versionId: string = experiment.version.id;
     for (const [from, to] of [["draft", "ready"], ["ready", "running"]]) {
-      await rpc("validation_transition_experiment_version", {
-        p_version_id: versionId, p_expected_lifecycle: from, p_target_lifecycle: to,
+      await command(`experiment-versions/${versionId}/transition`, {
+        expectedLifecycle: from, targetLifecycle: to,
       });
     }
     return { subjectId: subject.id as string, versionId };
@@ -75,6 +83,113 @@ const landing = {
 const prototype = prototypeTemplate("workflow");
 const externalMvp = { ...externalMvpTemplate(), url: "https://example.com/try" };
 const commercial = commercialIntentTemplate();
+
+async function signIn(page: Page, user: { email: string; password: string }) {
+  await page.goto(`${app}/login`);
+  await page.getByPlaceholder("Email address").fill(user.email);
+  await page.getByPlaceholder("Password", { exact: true }).fill(user.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${app}/dashboard`);
+}
+
+test("Free founders create independent studies and follow authorized Scan and Discovery context", async ({ page }) => {
+  test.setTimeout(90000);
+  const { admin, owner, stranger, external } = await fixture(page, "customer_interview");
+  const capabilities = await page.request.get(`${app}/api/user/capabilities`, { headers: owner.headers });
+  expect(capabilities.status()).toBe(200);
+  expect((await capabilities.json()).capabilities).toMatchObject({
+    role: null, isInternalTester: false, isOwnerAdministrator: false, unlimitedScans: false,
+  });
+  const scanId = randomUUID();
+  const runId = randomUUID();
+  const problemId = randomUUID();
+  const scanLabel = "Synthetic market for schedule reconciliation";
+  const problemLabel = "Synthetic Discovery private report";
+  expect((await admin.from("scan").insert({ id: scanId, user_id: owner.id, market: scanLabel, status: "completed" })).error).toBeNull();
+  expect((await admin.from("opportunity_discoveries").insert({ id: runId, user_id: owner.id, summary: "Historical synthetic Discovery", status: "completed" })).error).toBeNull();
+  expect((await admin.from("discovered_problems").insert({
+    id: problemId, discovery_id: runId, user_id: owner.id, problem_title: problemLabel,
+    problem_summary: "Synthetic private derived summary.",
+  })).error).toBeNull();
+
+  await signIn(page, owner);
+  for (const source of [
+    { url: `${app}/results?scanId=${scanId}`, link: "Validate a hypothesis from this scan", label: scanLabel, type: "scan", id: scanId, back: "Back to source Scan" },
+    { url: `${app}/discover?problemId=${problemId}`, link: "Validate this problem", label: problemLabel, type: "discover", id: problemId, back: "Back to source Discovery" },
+  ]) {
+    await page.goto(source.url);
+    await page.getByRole("link", { name: source.link }).click();
+    await expect(page).toHaveURL(`${app}/validation/new?sourceType=${source.type}&sourceId=${source.id}`);
+    await expect(page.getByLabel("Idea / validation label")).toHaveValue(source.label);
+    await page.getByRole("button", { name: "Create validation" }).click();
+    await expect(page.getByRole("heading", { name: source.label })).toBeVisible();
+    await expect(page.getByRole("link", { name: source.back })).toHaveAttribute("href", new RegExp(source.id));
+    const studyId = new URL(page.url()).pathname.split("/").pop();
+    const read = await page.request.get(`${app}/api/validation/subjects/${studyId}`, { headers: owner.headers });
+    const { data } = await read.json();
+    expect(data.observations).toEqual([]);
+    expect(data.links).toEqual([expect.objectContaining({ source_type: source.type, source_row_id: source.id })]);
+    const foreignSource = await page.request.get(`${app}/api/validation/sources?type=${source.type}&id=${source.id}`, { headers: stranger.headers });
+    expect(foreignSource.status()).toBe(404);
+    expect(await foreignSource.text()).not.toContain(source.label);
+    const foreignCreate = await page.request.post(`${app}/api/validation/subjects`, {
+      headers: stranger.headers,
+      data: { creationOrigin: source.type, label: "Disallowed association", provenance: { sourceType: source.type, sourceRowId: source.id } },
+    });
+    expect(foreignCreate.status()).toBe(404);
+  }
+  await page.goto(`${app}/validation/new?method=customer_interview&label=IgnoreThis`);
+  await expect(page.getByLabel("Idea / validation label")).toHaveValue("");
+  await page.getByLabel("Idea / validation label").fill("Synthetic independent billing study");
+  await page.getByRole("button", { name: "Create validation" }).click();
+  await expect(page.getByRole("heading", { name: "Synthetic independent billing study" })).toBeVisible();
+  const independent = page.url();
+  expect(new URL(independent).search).toBe("?method=customer_interview");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.evaluate(() => localStorage.clear());
+  await signIn(page, stranger);
+  await page.goto(independent);
+  await expect(page.getByText("This validation workspace was not found or is not available to you.")).toBeVisible();
+  expect(await page.getByText("Synthetic independent billing study").count()).toBe(0);
+  expect(external).toEqual([]);
+});
+
+test("concurrent authoring respects a per-founder budget and account admission", async ({ page }) => {
+  test.setTimeout(60000);
+  const { admin, owner, stranger, subjectId, versionId } = await fixture(page, "customer_interview");
+  const hour = new Date();
+  if (hour.getUTCMinutes() === 59 && hour.getUTCSeconds() >= 55) {
+    const nextWindow = new Date(hour);
+    nextWindow.setUTCMinutes(60, 0, 0);
+    // Reserve the last slot after a possible boundary to keep the assertion deterministic.
+    await new Promise((resolve) => setTimeout(resolve, nextWindow.getTime() - Date.now() + 100));
+    hour.setTime(Date.now());
+  }
+  hour.setUTCMinutes(0, 0, 0);
+  expect((await admin.from("validation_owner_write_budget").upsert({
+    owner_id: owner.id, commands: 179, window_started_at: hour.toISOString(),
+  })).error).toBeNull();
+  const subjects = `${app}/api/validation/subjects`;
+  const counts = await Promise.all(Array.from({ length: 8 }, () => page.request.post(subjects, {
+    headers: owner.headers,
+    data: { creationOrigin: "user_entered", label: "Concurrent fixture creation", contextSnapshot: {} },
+  })));
+  expect(counts.map((response) => response.status()).sort()).toEqual([200, 429, 429, 429, 429, 429, 429, 429]);
+  expect((await page.request.get(`${subjects}/${subjectId}`, { headers: owner.headers })).status()).toBe(200);
+  expect((await page.request.post(`${app}/api/validation/experiment-versions/${versionId}/transition`, {
+    headers: owner.headers, data: { expectedLifecycle: "running", targetLifecycle: "completed" },
+  })).status()).toBe(200);
+  expect((await page.request.get(subjects)).status()).toBe(401);
+  for (const restrictions of [
+    { account_suspended: true, deletion_requested_at: null },
+    { account_suspended: false, deletion_requested_at: new Date().toISOString() },
+  ]) {
+    expect((await admin.from("application_user_access").upsert({
+      user_id: stranger.id, access_role: "beta_member", ...restrictions,
+    })).error).toBeNull();
+    expect((await page.request.get(subjects, { headers: stranger.headers })).status()).toBe(403);
+  }
+});
 
 const publicMethods = [
   { family: "landing_waitlist", endpoint: "landing-pages", table: "landing", title: landing.headline, content: landing, success: "Thank you. Your interest has been recorded." },
@@ -127,6 +242,8 @@ for (const method of publicMethods) {
     expect(published.publicPath).toMatch(/^\/validation\/[a-z-]+\/[A-Za-z0-9_-]+$/);
     const denied = await page.request.get(resource, { headers: stranger.headers, maxRedirects: 0 });
     expect(denied.status()).toBe(404);
+    expect((await page.request.get(resource, { maxRedirects: 0 })).status()).toBe(401);
+    expect((await page.request.post(`${resource}/unpublish`, { headers: stranger.headers, data: { revision: 1 } })).status()).toBe(404);
 
     await page.goto(`${app}${published.publicPath}`);
     await expect(page.getByRole("heading", { name: method.table === "prototype" || method.table === "commercial_intent" ? savedValue : method.title })).toBeVisible();
@@ -220,9 +337,34 @@ for (const method of publicMethods) {
       await page.getByRole("button", { name: "Retry same response" }).click();
     }
     await expect(page.getByText(method.success, { exact: true })).toBeVisible();
+    const eraseResponse = method.table !== "landing" && process.env.BETA04_DISPOSABLE_BROWSER === "1"
+      ? await checkParticipantReceipt(page, published.publicPath, JSON.parse(committedBody!).requestId)
+      : undefined;
+    if (method.table === "prototype" && eraseResponse) {
+      const repeated = await page.request.post(`${app}${url}/submit`, {
+        headers: { Origin: app },
+        data: { ...JSON.parse(committedBody!), requestId: randomUUID() },
+      });
+      expect(repeated.status()).toBe(200);
+      expect((await repeated.json()).data).toEqual({ accepted: true, receiptConfirmed: false });
+    }
     const rows = await count();
     expect(rows).toMatchObject({ error: null, data: [{ owner_id: owner.id, publication_id: published.publication.id }] });
+    const foreignResults = await stranger.client.from(`validation_${method.table}_submissions`).select("id").eq("id", rows.data![0].id);
+    expect(foreignResults.data ?? []).toEqual([]);
+    const ownerResults = await page.request.get(resource, { headers: owner.headers, maxRedirects: 0 });
+    expect(ownerResults.status()).toBe(200);
+    const accepted = (await ownerResults.json()).data;
+    expect(accepted.submissions).toHaveLength(1);
+    if (method.table !== "landing") expect(accepted.submissions[0].revision).toBe(published.publication.revision);
+    if (method.table === "prototype") expect(accepted.submissions[0].outcome).toBe("partly");
+    if (method.table === "external_mvp") expect(accepted.submissions[0].outcome).toBe("not_tried");
+    if (method.table === "commercial_intent") expect(accepted.submissions[0].outcome).toBe("interested");
+    const publicResults = await page.request.get(`${app}${url}`);
+    expect(publicResults.status()).toBe(200);
+    expect((await publicResults.json()).data).not.toHaveProperty("submissions");
     if (method.table === "landing") {
+      expect((await post("unpublish", { revision: 1 })).status()).toBe(200);
       const remove = await post("remove", { revision: 1, submissionId: rows.data![0].id });
       expect(remove.status(), await remove.text()).toBe(200);
       expect(await count()).toMatchObject({ error: null, data: [] });
@@ -236,9 +378,16 @@ for (const method of publicMethods) {
       expect(remove.status(), await remove.text()).toBe(200);
       expect(await details()).toMatchObject({ error: null, data: { email: null, contact_removed: true, payload: before.data!.payload } });
     }
-    const close = await post("unpublish", { revision: 1 });
-    expect(close.status(), await close.text()).toBe(200);
-    if (method.table !== "landing") expect(await count()).toMatchObject({ error: null, data: rows.data });
+    if (method.table !== "landing") {
+      expect((await post("unpublish", { revision: 1 })).status()).toBe(200);
+      expect(await count()).toMatchObject({ error: null, data: rows.data });
+    }
+    if (eraseResponse) {
+      eraseResponse();
+      expect(await count()).toMatchObject({ error: null, data: [] });
+      const history = await page.request.get(resource, { headers: owner.headers });
+      expect((await history.json()).data.submissions).toEqual([]);
+    }
     await page.reload();
     await expect(page.getByText(/closed or unavailable|This page is unavailable/).first()).toBeVisible();
     expect(external).toEqual([]);
@@ -262,6 +411,14 @@ test("interview plan, private observations and explicit polarity persist across 
   await expect(page.getByText("Participant created and selected.")).toBeVisible();
   await page.getByRole("button", { name: "Create interview" }).click();
   await page.getByRole("button", { name: "Start interview" }).click();
+  const notes = "Synthetic working note: ask about the exception workflow.";
+  await page.getByText("Private working notes", { exact: true }).click();
+  await page.getByLabel(/Bounded working notes/).fill(notes);
+  await page.getByRole("button", { name: "Save working notes" }).click();
+  await expect(page.getByText("Interview notes saved.")).toBeVisible();
+  await page.reload();
+  await page.getByText("Private working notes", { exact: true }).click();
+  await expect(page.getByLabel(/Bounded working notes/)).toHaveValue(notes);
   for (const [polarity, content] of [
     ["supporting", "Two spreadsheets were reconciled manually every Friday."],
     ["contradicting", "Another team generates the entire report automatically."],
@@ -307,6 +464,25 @@ test("interview plan, private observations and explicit polarity persist across 
   expect(classifications.error).toBeNull();
   expect(classifications.data?.map((row) => row.polarity).sort()).toEqual(["contradicting", "mixed", "supporting"]);
   const original = classifications.data!.find((row) => row.polarity === "supporting")!;
+  for (const claim of [
+    { classificationSource: "server_observed" },
+    { authorityStatus: "suggested" },
+    { participantVerified: true },
+    { qualificationStatus: "qualified" },
+  ]) {
+    const denied = await page.request.post(`${app}/api/validation/classifications`, {
+      headers: owner.headers,
+      data: { observationId: original.observation_id, polarity: "neutral", ...claim },
+    });
+    expect(denied.status()).toBe(400);
+  }
+  const concurrent = await Promise.all(["neutral", "mixed"].map((polarity) =>
+    page.request.post(`${app}/api/validation/classifications`, {
+      headers: owner.headers,
+      data: { observationId: original.observation_id, polarity },
+    }),
+  ));
+  expect(concurrent.map((result) => result.status())).toEqual([409, 409]);
   const correction = await page.request.post(`${app}/api/validation/classifications`, {
     headers: owner.headers, data: { observationId: original.observation_id, polarity: "neutral",
       classificationSource: "user_supplied", authorityStatus: "authoritative", supersedesClassificationId: original.id },
@@ -320,8 +496,22 @@ test("interview plan, private observations and explicit polarity persist across 
     polarity: "neutral", supersedes_classification_id: original.id,
   })]));
   await page.reload();
-  await expect(page.getByText("How did you complete last week's report?")).toBeVisible();
+  await expect(page.getByText("How did you complete last week's report?", { exact: true })).toBeVisible();
   await expect(page.getByText(/Planned question 1/)).toBeVisible();
+  const originalObservation = page.getByRole("listitem").filter({ hasText: "Two spreadsheets were reconciled manually every Friday." });
+  await expect(originalObservation.getByText(/supporting Founder interpretation.*Superseded/)).toBeVisible();
+  await expect(originalObservation.getByText(/neutral Founder interpretation.*Correction/)).toBeVisible();
+  await expect(page.getByText("Recorded observation · Manual approval remains but collection is automated.")).toBeVisible();
+  await page.getByText("Private working notes", { exact: true }).click();
+  await expect(page.getByText(notes)).toBeVisible();
+  await expect(originalObservation).toHaveCount(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(originalObservation).toHaveCount(1);
+  await expect(originalObservation.getByText(/neutral Founder interpretation.*Correction/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  expect((await page.request.get(`${app}/api/validation/interviews/${session.data!.id}`, { headers: stranger.headers })).status()).toBe(404);
+  const deniedNotes = await stranger.client.from("validation_interview_sessions").select("notes").eq("id", session.data!.id);
+  expect(deniedNotes.error).not.toBeNull();
   const restricted = await page.request.get(`${app}/api/validation/subjects/${subjectId}`, { headers: stranger.headers });
   expect(restricted.status()).toBe(404);
   expect(external).toEqual([]);

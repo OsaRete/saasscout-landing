@@ -1,8 +1,8 @@
-import { runScanAcceptance } from "@/lib/scan/acceptance";
-
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
-export async function POST(request: Request) {
-  return runScanAcceptance(request);
+export async function POST() {
+  return Response.json({
+    success: false,
+    error: "legacy_scan_acceptance_route_gone",
+    message: "Use /api/scan/workflow for authenticated Scan generation.",
+    replacement: "/api/scan/workflow",
+  }, { status: 410 });
 }

@@ -8,14 +8,17 @@ export class PublicSubmission {
   retryAt = 0;
   async send(
     url: string,
-    payload: () => object,
+    payload: () => object | Promise<object>,
     transport: typeof fetch = fetch,
   ) {
     if (this.busy || this.done || this.stopped || Date.now() < this.retryAt)
       return "";
     this.busy = true;
     try {
-      this.body ??= JSON.stringify(payload());
+      if (this.body === null) {
+        const value = payload();
+        this.body = JSON.stringify(value instanceof Promise ? await value : value);
+      }
       this.url ??= url;
       const response = await transport(this.url, {
         method: "POST",

@@ -11,7 +11,7 @@ export type ResultsIdeaValidationView = Readonly<{
 }>;
 
 const STATUS_LABELS: Record<PublicIdeaValidationResponse["status"], string> = {
-  insufficient_evidence: "Insufficient internal evidence",
+  insufficient_evidence: "Insufficient prior evidence",
   weak: "Weak alignment",
   promising: "Moderate alignment",
   validated: "Strong alignment",
@@ -43,7 +43,7 @@ export function buildResultsIdeaValidationView(
         : "violet";
 
   return Object.freeze({
-    confidenceLabel: `${validation.confidence.toFixed(1)}%`,
+    confidenceLabel: validation.status === "insufficient_evidence" ? "—" : `${validation.confidence.toFixed(1)}%`,
     statusLabel: STATUS_LABELS[validation.status],
     recommendationLabel: RECOMMENDATION_LABELS[validation.recommendation],
     recommendationText: RECOMMENDATION_TEXT[validation.recommendation],

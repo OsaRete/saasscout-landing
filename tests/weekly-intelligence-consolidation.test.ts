@@ -17,34 +17,28 @@ test("legacy generate-weekly-report route is a deprecated compatibility endpoint
   assert.doesNotMatch(route, /\.from\("weekly_detected_problems"\)/);
 });
 
-test("dashboard consumes authoritative Weekly tables and not legacy weekly tables", () => {
+test("dashboard uses the canonical reader rather than private history", () => {
   const dashboard = read("app/dashboard/page.tsx");
-  assert.match(dashboard, /weekly_intelligence_runs/);
-  assert.match(dashboard, /weekly_detected_problems/);
-  assert.doesNotMatch(dashboard, /weekly_reports/);
-  assert.doesNotMatch(dashboard, /weekly_niches/);
+  assert.match(dashboard, /fetch\("\/api\/weekly-intelligence"/);
+  assert.doesNotMatch(dashboard, /weekly_intelligence_runs|weekly_detected_problems|weekly_reports|weekly_niches/);
 });
 
-test("authoritative weekly route uses Data Moat aggregation before persistence", () => {
-  const route = read("app/api/weekly-intelligence/route.ts");
-  const service = read("lib/weekly-intelligence-service.ts");
-  assert.match(route, /aggregateUserDataMoat/);
-  assert.match(service, /validateWeeklyModelOutput/);
-  assert.match(route, /weekly_intelligence_runs/);
-  assert.match(route, /weekly_detected_problems/);
+test("central editorial generation reads only its published history and approved public sources", () => {
+  const generation = read("lib/weekly-editorial/generation.ts");
+  assert.deepEqual([...generation.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
+    ["weekly_editorial_editions", "weekly_editorial_editions", "weekly_editorial_editions", "application_provider_reservations", "application_spending_policy"]);
+  assert.match(generation, /eq\("period", calendar.previous\)\.eq\("state", "published"\)/);
+  assert.match(generation, /createWeeklySerpApiProvider/);
+  assert.match(generation, /validateEditorialOutput/);
 });
 
-test("authoritative weekly persistence uses idempotent run and problem conflict keys", () => {
-  const route = read("app/api/weekly-intelligence/route.ts");
-  assert.match(route, /claim_weekly_intelligence_run/);
-
-  const consolidationMigration = read("supabase/migrations/20260721000000_consolidate_weekly_intelligence_pipeline.sql");
-  const repairMigration = read("supabase/migrations/20260805000000_repair_weekly_run_claim_contract.sql");
-  assert.match(repairMigration, /pg_advisory_xact_lock/);
-  assert.doesNotMatch(repairMigration, /on conflict \(user_id, period_start, period_end\)/);
-  assert.match(repairMigration, /weekly_intelligence_runs_user_period_unique/);
-  assert.match(consolidationMigration, /weekly_detected_problems_run_title_key_unique/);
-  assert.match(consolidationMigration, /weekly_detected_problems\(run_id, problem_title_key\)/);
+test("shared claim and publication use one canonical period and a leased writer", () => {
+  const migration = read("supabase/migrations/20261128170349_beta05_central_weekly_editorial.sql");
+  assert.match(migration, /period date NOT NULL UNIQUE/);
+  assert.match(migration, /weekly_editorial_one_processing/);
+  assert.match(migration, /ON CONFLICT \(period\) DO UPDATE/);
+  assert.match(migration, /e\.attempt = p_attempt AND e\.state = 'processing'/);
+  assert.match(migration, /state = 'ready' AND publication_target <= p_now/);
 });
 
 test("dashboard compatibility model is derived from authoritative run and problem rows", () => {
@@ -70,26 +64,21 @@ test("dashboard compatibility model is derived from authoritative run and proble
 
 import { normalizeWeeklyProblemsForPersistence, runAuthoritativeWeeklyGenerationForUser, type AuthoritativeWeeklyGenerationRepository } from "../lib/weekly-intelligence-service.ts";
 
-test("the scheduler calls the authoritative Weekly service and report HTTP is read-only", () => {
-  const reportRoute = read("app/api/weekly-intelligence/route.ts");
+test("scheduler calls the system service and report HTTP stays read-only", () => {
+  const reader = read("app/api/weekly-intelligence/route.ts");
   const scheduler = read("app/api/cron/route.ts");
-  assert.match(reportRoute, /runAuthoritativeWeeklyGenerationForUser/);
-  assert.doesNotMatch(reportRoute, /export async function POST/);
-  assert.match(scheduler, /runWeeklyGenerationForUser/);
-  assert.doesNotMatch(scheduler, /generate-weekly-report/);
-  assert.doesNotMatch(scheduler, /weekly_reports/);
-  assert.doesNotMatch(scheduler, /weekly_niches/);
+  assert.match(reader, /await requireUser\(req\)[\s\S]*readWeeklyEditions\(req, editionId\)/);
+  assert.doesNotMatch(reader, /export async function POST|prepareWeeklyEdition|publishWeeklyEdition/);
+  assert.match(scheduler, /await prepareWeeklyEdition\(db,/);
+  assert.doesNotMatch(scheduler, /runWeeklyGenerationForUser|weekly_reports|weekly_niches/);
 });
 
-test("scheduler selects eligible users from server-owned profiles", () => {
+test("scheduler has no founder selection path and uses a server-only secret", () => {
   const scheduler = read("app/api/cron/route.ts");
-  assert.match(scheduler, /from\("user_profiles"\)/);
-  assert.match(scheduler, /weekly_intelligence_enabled/);
-  assert.match(scheduler, /\.order\("user_id"\)/);
-  assert.match(scheduler, /\.gt\("user_id", lastUserId\)/);
-  assert.match(scheduler, /error instanceof AuthError && error.status === 403/);
   assert.match(scheduler, /CRON_SECRET/);
-  assert.doesNotMatch(scheduler, /auth\.getUser/);
+  assert.match(scheduler, /timingSafeEqual/);
+  assert.match(scheduler, /query.size !== 1/);
+  assert.doesNotMatch(scheduler, /user_profiles|weekly_intelligence_enabled|auth\.getUser|user_id/);
 });
 
 test("the same UTC period keeps its recipient order and successive weeks rotate priority", () => {
@@ -159,7 +148,7 @@ test("claimed generation replaces children exactly once", async () => {
     period: { period_start: "2026-07-13T00:00:00.000Z", period_end: "2026-07-20T00:00:00.000Z", timezone: "UTC", boundary: "[start,end)" },
     dependencies: {
       repository: repo,
-      aggregate: async () => ({ items: [{ kind: "scan", source: "completed_scans", id: "scan-1", title: "Scan", summary: "Evidence", occurredAt: "2026-07-14T00:00:00.000Z" }], sharedContext: [], bySource: {} }),
+      aggregate: async () => ({ items: [{ kind: "scan", source: "completed_scans", id: "scan-1", ownerId: "user-1", title: "Scan", summary: "Evidence", occurredAt: "2026-07-14T00:00:00.000Z" }], bySource: {} }),
       analyze: async () => ({ summary: "ok", problems: [{ problem_title: "Problem", source_evidence: "scan", evidence_references: ["scan-1"] }] }),
     },
   });
@@ -175,28 +164,28 @@ test("migration cleans historical duplicates before unique title-key constraint"
   assert.match(migration, /claim_weekly_intelligence_run/);
 });
 
-test("weekly route protects completed reports from replacement or failed marking", () => {
-  const route = read("app/api/weekly-intelligence/route.ts");
-  assert.match(route, /runRow\?\.status === "completed"/);
-  assert.match(route, /return getProblemsForRun\(runId\)/);
-  assert.match(route, /\.neq\("status", "completed"\)/);
+test("published reports cannot be claimed, replaced or failed by runtime roles", () => {
+  const migration = read("supabase/migrations/20261128170349_beta05_central_weekly_editorial.sql");
+  assert.match(migration, /WHERE e.state = 'retryable' AND e.attempt < execution_limit/);
+  assert.match(migration, /e\.state = 'processing' AND e\.lease_until > clock_timestamp/);
+  assert.match(migration, /GRANT SELECT ON public.weekly_editorial_editions TO service_role/);
+  assert.doesNotMatch(migration, /GRANT (?:UPDATE|DELETE|INSERT) ON public.weekly_editorial_editions/);
 });
 
-test("weekly scheduler diagnostics exclude unsafe content", () => {
+test("weekly scheduler returns and logs only bounded operational fields", () => {
   const scheduler = read("app/api/cron/route.ts");
-  assert.match(scheduler, /entryPath: "weekly_schedule"/);
-  assert.match(scheduler, /Could not generate weekly intelligence/);
-  assert.doesNotMatch(scheduler, /error instanceof Error \? error\.message/);
-  assert.doesNotMatch(scheduler, /authorization: authHeader|CRON_SECRET[^;]+results/);
+  assert.match(scheduler, /console\.info\("Weekly editorial scheduler", \{ phase, period: weeklyCalendar\(now\)\.period, preparation, publication \}\)/);
+  assert.match(scheduler, /weekly_storage_unavailable/);
+  assert.doesNotMatch(scheduler, /error\.message|console\..*secret|authorization: authHeader/);
 });
 
-test("Vercel cron is documented as Monday UTC and points at authoritative scheduler", () => {
-  const vercel = read("vercel.json");
-  const docs = read("docs/ENTRY_PATH_COMPATIBILITY_REPAIR.md");
-  assert.match(vercel, /"path": "\/api\/cron"/);
-  assert.match(vercel, /"schedule": "0 8 \* \* 1"/);
-  assert.match(docs, /every Monday at 08:00 UTC/);
-  assert.match(docs, /same authoritative Weekly generation service/);
+test("Vercel prepares, publishes and reconciles in separate Monday invocations", () => {
+  const vercel = JSON.parse(read("vercel.json"));
+  assert.deepEqual(vercel.crons, [
+    { path: "/api/cron?phase=prepare", schedule: "0 7 * * 1" },
+    { path: "/api/cron?phase=publish", schedule: "0 9 * * 1" },
+    { path: "/api/cron?phase=reconcile", schedule: "0 10 * * 1" },
+  ]);
 });
 
 test("weekly generation replaces validated children before completing the run", () => {
@@ -216,12 +205,9 @@ test("weekly claim repair preflights duplicates and keeps RPC service-role only"
   assert.match(migration, /grant execute on function public\.claim_weekly_intelligence_run[^;]+to service_role/);
 });
 
-test("weekly route validates claim RPC statuses and logs safe database diagnostics", () => {
-  const route = read("app/api/weekly-intelligence/route.ts");
-  assert.match(route, /WEEKLY_CLAIM_STATUSES/);
-  assert.match(route, /parseWeeklyClaimRpcResponse/);
-  assert.match(route, /weekly_claim_rpc_failed/);
-  assert.match(route, /postgresCode/);
-  assert.match(route, /argumentPresence/);
-  assert.doesNotMatch(route, /error\.message[^;]+throw new Response/);
+test("legacy founder claim and paid dispatch are denied at the database", () => {
+  const migration = read("supabase/migrations/20261128170349_beta05_central_weekly_editorial.sql");
+  assert.match(migration, /REVOKE ALL ON FUNCTION public.claim_weekly_intelligence_run[^;]+FROM PUBLIC, anon, authenticated, service_role/);
+  assert.equal([...migration.matchAll(/IF p_workflow = 'weekly' THEN RETURN false/g)].length, 2);
+  assert.match(migration, /WHERE singleton FOR UPDATE/);
 });

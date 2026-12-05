@@ -1,3 +1,5 @@
+import { parseUniqueJson } from "../parse-unique-json.ts";
+
 export type ModelJsonErrorCode = "model_empty_response" | "model_invalid_json";
 
 export class ModelJsonError extends Error {
@@ -46,7 +48,7 @@ export function parseStrictModelJson(content: string): unknown {
   }
 
   try {
-    return JSON.parse(jsonText) as unknown;
+    return parseUniqueJson(jsonText);
   } catch {
     throw new ModelJsonError(
       "model_invalid_json",

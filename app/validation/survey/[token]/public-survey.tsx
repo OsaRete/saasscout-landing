@@ -1,4 +1,5 @@
 "use client";
+import { ParticipantReceipt } from "@/components/validation/participant-receipt";
 import { useEffect, useState } from "react";
 import { usePublicSubmission } from "@/components/validation/use-public-submission";
 import {
@@ -37,7 +38,8 @@ export default function PublicSurvey({ token }: { token: string }) {
     stopped,
     waiting,
     error,
-  } = usePublicSubmission();
+    receipt,
+  } = usePublicSubmission("survey", token);
   useEffect(() => {
     fetch(`/api/public/surveys/${encodeURIComponent(token)}`, {
       cache: "no-store",
@@ -60,16 +62,15 @@ export default function PublicSurvey({ token }: { token: string }) {
     if (!consent) return;
     await send(
       `/api/public/surveys/${encodeURIComponent(token)}/responses`,
-      () => ({
+      (requestId) => ({
         consent,
         consentNoticeVersion: SURVEY_NOTICE_VERSION,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: requestId,
         answers: survey!.questions
-          .filter(
-            (q) =>
-              answers[q.questionRef] !== undefined &&
-              answers[q.questionRef] !== "",
-          )
+          .filter((q) => {
+            const answer = answers[q.questionRef];
+            return answer !== undefined && answer !== "" && (!Array.isArray(answer) || answer.length > 0);
+          })
           .map((q) => ({
             questionRef: q.questionRef,
             value: answers[q.questionRef],
@@ -99,6 +100,7 @@ export default function PublicSurvey({ token }: { token: string }) {
         <p className="mt-4 text-slate-600">
           Your research response was submitted successfully.
         </p>
+        {receipt && <ParticipantReceipt code={receipt} />}
       </Shell>
     );
   return (
@@ -255,10 +257,11 @@ function Question({
       type={q.type === "number" ? "number" : "text"}
       min={q.min}
       max={q.max}
+      step={q.type === "number" ? "any" : undefined}
       maxLength={q.type === "short_text" ? 500 : undefined}
       value={String(value ?? "")}
       onChange={(e) =>
-        set(q.type === "number" ? e.target.valueAsNumber : e.target.value)
+        set(q.type === "number" && e.target.value !== "" ? e.target.valueAsNumber : e.target.value)
       }
       className="mt-3 w-full rounded-xl border border-slate-300 p-3"
     />

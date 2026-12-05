@@ -20,7 +20,8 @@ test("Results no longer presents legacy confidence_score as opportunity validati
   const source = resultsPage();
   assert.doesNotMatch(source, /label="Confidence"/);
   assert.doesNotMatch(source, /confidence_score \|\| 7/);
-  assert.match(source, /Engine Confidence/);
+  assert.doesNotMatch(source, /Engine Confidence/);
+  assert.match(source, /validationView \? "Validation assessment" : "Solution fit estimate"/);
 });
 
 test("Results presents internal engine output as Evidence Alignment", () => {
@@ -37,7 +38,9 @@ test("Results presents internal engine output as Evidence Alignment", () => {
 
 test("Results explicitly distinguishes internal alignment from real-world customer validation", () => {
   const source = resultsPage();
-  assert.match(source, /Evidence Alignment measures how strongly an idea aligns with market intelligence SaaSScout already has\./);
+  assert.match(source, /Evidence Alignment · Prior internal evidence/);
+  assert.match(source, /Current Scan grounding/);
+  assert.match(source, /No eligible prior evidence with a clear direction matched this opportunity\./);
   assert.match(source, /This is internal evidence alignment, not real-world customer validation\./);
   assert.doesNotMatch(source, /href=["']\/validation/);
 });
@@ -98,8 +101,9 @@ test("internal statuses map to non-overstated Evidence Alignment labels", () => 
     promising: "Moderate alignment",
     weak: "Weak alignment",
     contradicted: "Contradictory evidence",
-    insufficient_evidence: "Insufficient internal evidence",
+    insufficient_evidence: "Insufficient prior evidence",
   });
+  assert.equal(buildResultsIdeaValidationView({ ...base, status: "insufficient_evidence" }).confidenceLabel, "—");
   assert.equal(buildResultsIdeaValidationView(base).recommendationLabel, "Prioritize customer research");
 });
 

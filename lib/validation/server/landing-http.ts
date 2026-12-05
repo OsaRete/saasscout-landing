@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { AuthError, requireUser } from "@/app/api/_utils/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/server-admin";
 import { body } from "./http";
+import { takeValidationWriteSlot } from "./write-budget";
 import { ValidationServerError } from "./contracts";
 import { LandingService, landingHash } from "./landing-pages";
 import {
@@ -48,7 +49,9 @@ async function handle(operation: () => Promise<unknown>) {
         status,
         headers: {
           ...VALIDATION_PRIVATE_HEADERS,
-          ...(status === 429 ? { "Retry-After": "60" } : {}),
+          ...(status === 429 ? {
+            "Retry-After": error instanceof ValidationServerError && error.code === "rate_limited" ? "3600" : "60",
+          } : {}),
         },
       },
     );
@@ -63,7 +66,9 @@ export async function landingOwnerHandler(
   if (denied) return denied;
   return handle(async () => {
     const user = await requireUser(request);
-    return new LandingService(createSupabaseAdminClient()).owner(
+    const db = createSupabaseAdminClient();
+    if (action === "save" || action === "publish") await takeValidationWriteSlot(db, user.id);
+    return new LandingService(db).owner(
       user.id,
       versionId,
       action,

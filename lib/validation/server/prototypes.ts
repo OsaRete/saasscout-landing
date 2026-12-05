@@ -9,6 +9,7 @@ import {
 import {
   assertObject,
   rejectAuthorityFields,
+  rejectUnexpectedFields,
   text,
   ValidationServerError,
 } from "./contracts";
@@ -114,7 +115,9 @@ export class PrototypeService {
       requestId: string | null = null;
     if (action !== "resolve") {
       assertObject(input);
-      rejectAuthorityFields(input);
+      rejectUnexpectedFields(input, action === "event"
+        ? ["requestId", "screen", "target", "consent", "website"]
+        : ["requestId", "outcome", "comment", "consent", "website"]);
       if (input.consent !== true || input.website !== "")
         throw new ValidationServerError(
           400,
@@ -147,10 +150,12 @@ export class PrototypeService {
           "Reload the page and allow its session cookie.",
         );
     }
+    const tokenHash = prototypeHash(token);
+    const visitorHash = visitor ? prototypeHash(`${token}:${visitor}`) : null;
     const { data, error } = await this.db.rpc("validation_prototype_public", {
-      p_token_hash: prototypeHash(token),
+      p_token_hash: tokenHash,
       p_action: action,
-      p_visitor_hash: visitor ? prototypeHash(`${token}:${visitor}`) : null,
+      p_visitor_hash: visitorHash,
       p_network_hash: network ? prototypeHash(`${token}:${network}`) : null,
       p_request_id: requestId,
       p_payload: payload,
@@ -174,6 +179,18 @@ export class PrototypeService {
         "invalid_request",
         "Too many requests. Please wait one minute.",
       );
-    return data;
+    if (action !== "submit" || (data as { accepted?: boolean }).accepted !== true)
+      return data;
+    // A second request from the same visitor may acknowledge the original
+    // response. Confirm that this request actually owns the receipt binding.
+    const binding = await this.db.from("validation_prototype_submissions")
+      .select("id,validation_prototype_publications!inner(token_hash)")
+      .eq("request_id", requestId)
+      .eq("visitor_hash", visitorHash)
+      .eq("validation_prototype_publications.token_hash", tokenHash)
+      .maybeSingle();
+    if (binding.error)
+      throw new ValidationServerError(503, "constraint_conflict", "The receipt could not be confirmed. Retry the same response.");
+    return { accepted: true, receiptConfirmed: Boolean(binding.data) };
   }
 }

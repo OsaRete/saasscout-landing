@@ -4,6 +4,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { WeeklyMonitoringTopic } from "./weekly-monitoring-context.ts";
 import type { WeeklyPeriod } from "./weekly-intelligence.ts";
+import { isEmptySerpApiSearch } from "./evidence/sources/serpapi-search-response.ts";
 
 export const WEEKLY_EXTERNAL_SOURCE_FINGERPRINT_VERSION = "weekly-external-source@1";
 export const WEEKLY_CONTENT_FINGERPRINT_VERSION = "weekly-content-fingerprint@1";
@@ -169,12 +170,22 @@ export async function collectWeeklyExternalEvidence(input: { topics: readonly We
   return { status, observations, metrics: { providerAttemptCount: attempts, providerSuccessCount: successes, providerFailureCount: failures, providerNotConfiguredCount: missing, rawExternalResultCount: limited.length, normalizedExternalResultCount: normalized.length, deduplicatedExternalCount: observations.length, sourceDegraded } };
 }
 
-export function createWeeklySerpApiProvider(fetcher: typeof fetch = fetch): WeeklyExternalProvider {
+export function createWeeklySerpApiProvider(
+  fetcher: typeof fetch = fetch,
+  dispatch: (input: string, init: RequestInit, transport: typeof fetch) => Promise<Response> = dispatchProviderFetch,
+): WeeklyExternalProvider {
   return { name: "serpapi", configured: () => Boolean(process.env.SERPAPI_API_KEY), async search({ query, limit, signal }) {
     const params = new URLSearchParams({ engine: "google", q: query, num: String(limit), api_key: process.env.SERPAPI_API_KEY || "" });
-    const response = await dispatchProviderFetch(`https://serpapi.com/search.json?${params}`, { cache: "no-store", signal }, fetcher);
-    const body = await response.json() as { organic_results?: Array<{ title?: string; link?: string; snippet?: string; date?: string; position?: number }>; error?: string };
-    if (!response.ok) throw new Error("SerpApi request failed");
+    const response = await dispatch(`https://serpapi.com/search.json?${params}`, { cache: "no-store", signal }, fetcher);
+    const body = await response.json() as {
+      organic_results?: Array<{ title?: string; link?: string; snippet?: string; date?: string; position?: number }>;
+      search_metadata?: { status?: string };
+      search_information?: { organic_results_state?: string };
+      error?: string;
+    };
+    if (!response.ok || (body.search_metadata?.status && body.search_metadata.status !== "Success") ||
+        (body.error && !isEmptySerpApiSearch(body)) ||
+        (body.organic_results !== undefined && !Array.isArray(body.organic_results))) throw new Error("SerpApi request failed");
     return (body.organic_results || []).map((item) => ({ provider: "serpapi", sourceType: "google_search", url: item.link || "", title: item.title, snippet: item.snippet, publishedAt: item.date, rank: item.position }));
   } };
 }

@@ -38,26 +38,28 @@ test("browser uses authenticated server projection and never reads weekly_source
   const page = readFileSync("app/weekly/page.tsx", "utf8");
   const route = readFileSync("app/api/weekly-intelligence/route.ts", "utf8");
   assert.doesNotMatch(page, /\.from\(["']weekly_sources/);
-  assert.match(page, /fetch\("\/api\/weekly-intelligence"/);
+  assert.match(page, /const path = `\/api\/weekly-intelligence\?\$\{params\}`/);
+  assert.match(page, /fetch\(path, \{[\s\S]*Authorization:/);
   assert.match(route, /export async function GET/);
-  assert.match(route, /\.eq\("user_id", user\.id\)/);
+  assert.match(route, /await requireUser\(req\)[\s\S]*readWeeklyEditions\(req, editionId\)/);
 });
 
-test("Beta stabilization supplies an inferable conflict target and server-owned mode fields", () => {
+test("historical stabilization preserves its source conflict target and server-owned mode fields", () => {
   const migration = readFileSync("supabase/migrations/20260821000000_weekly_beta_stabilization.sql", "utf8");
-  const route = readFileSync("app/api/weekly-intelligence/route.ts", "utf8");
   assert.match(migration, /unique index[^;]+on public\.weekly_sources\(run_id, evidence_id\)/s);
   assert.doesNotMatch(migration, /weekly_sources\(run_id, evidence_id\)\s+where/i);
   assert.match(migration, /execution_mode.*external_provider_state.*external_sources_persisted.*source_degraded/s);
-  assert.match(route, /onConflict: "run_id,evidence_id"/);
-  assert.match(route, /execution_contract_version: WEEKLY_EXECUTION_CONTRACT_VERSION/);
+  const current = readFileSync("lib/weekly-editorial/generation.ts", "utf8");
+  assert.doesNotMatch(current, /weekly_sources|WEEKLY_EXECUTION_CONTRACT_VERSION/);
 });
 
-test("Deep Scan projection preserves Weekly identity and provenance without placeholder values", () => {
+test("Weekly opens Scan with only the editorial edition and opportunity identifiers", () => {
   const page = readFileSync("app/weekly/page.tsx", "utf8");
-  assert.match(page, /Weekly problem ID: \$\{problem\.id\}/);
-  assert.match(page, /Evidence references:/);
-  for (const placeholder of ["Untitled weekly pattern", "User explored market", "Validation follow-up", "Validate willingness to pay before building."]) assert.doesNotMatch(page, new RegExp(placeholder));
+  assert.match(page, /encodeURIComponent\(`\$\{edition.id\}:\$\{opportunity.key\}`\)/);
+  assert.match(page, /\/scan\?weeklyOpportunity=\$\{ref\}/);
+  assert.doesNotMatch(page, /scanEvidence|buildSourcesEvidence|\/api\/scan\/workflow|\?evidence=/);
+  for (const placeholder of ["Untitled weekly pattern", "User explored market", "Validation follow-up", "Validate willingness to pay before building."])
+    assert.doesNotMatch(page, new RegExp(placeholder));
 });
 
 test("quality migration remains additive and keeps Weekly sources server-owned", () => {
@@ -115,7 +117,7 @@ test("quality contract rejects generic/duplicate problems, unsupported buying cl
 test("unsupported solution gaps remain omitted and history can frame novelty without becoming fresh evidence", () => {
   const report = validateWeeklyModelOutput({ summary: "Grounded.", problems: [qualityProblem({ existing_workaround: null, why_existing_solutions_fail: null })] }, evidence, [], "mixed");
   assert.equal(report.problems[0].why_existing_tools_fail, null);
-  const prompt = buildWeeklyIntelligencePrompt({ period: { period_start: "2026-08-17T00:00:00.000Z", period_end: "2026-08-24T00:00:00.000Z", timezone: "UTC", boundary: "[start,end)" }, userEvidence: evidence, priorUserContext: [{ ...evidence[0], id: "history-private" }], sharedContext: [], executionMode: "mixed" });
+  const prompt = buildWeeklyIntelligencePrompt({ period: { period_start: "2026-08-17T00:00:00.000Z", period_end: "2026-08-24T00:00:00.000Z", timezone: "UTC", boundary: "[start,end)" }, userEvidence: evidence, priorUserContext: [{ ...evidence[0], id: "history-private" }], executionMode: "mixed" });
   assert.match(prompt, /new angle on a known problem/);
   assert.doesNotMatch(prompt, /"evidenceId":"history-private"/);
 });
@@ -131,6 +133,8 @@ test("current source counts and final-run coverage labels are unambiguous", () =
 
 test("Weekly opens the latest completed report and has no generation control", () => {
   const page = readFileSync("app/weekly/page.tsx", "utf8");
-  assert.match(page, /runsData\.find\(\(run\) => run.status === "completed"\)/);
+  assert.match(page, /data\.editions\[0\]/);
+  assert.match(page, /\/weekly\?editionId=\$\{id\}/);
+  assert.match(page, /\/weekly\?archive=1&before=\$\{page.nextBefore\}/);
   assert.doesNotMatch(page, /Refresh Weekly Intelligence|method: "POST"/);
 });

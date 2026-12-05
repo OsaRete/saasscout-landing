@@ -28,7 +28,11 @@ import {
   type HypothesisVersion,
 } from "@/components/validation/hypothesis-form";
 import { ExperimentForm } from "@/components/validation/experiment-form";
-import { CustomerInterviewWorkspace } from "@/components/validation/customer-interview-workspace";
+import {
+  CustomerInterviewWorkspace,
+  type InterviewClassification,
+  type InterviewObservation,
+} from "@/components/validation/customer-interview-workspace";
 import { SurveyWorkspace } from "@/components/validation/survey-workspace";
 import {
   matchesPlanDraftHandoff,
@@ -80,6 +84,10 @@ type Workspace = {
     experiment_id?: string;
     identity_mode: string;
     pseudonymous_reference?: string;
+    status: string;
+    consent_mode?: string | null;
+    consent_purpose?: string | null;
+    consent_captured_at?: string | null;
   }>;
   interview_plans: Array<{
     id: string;
@@ -116,6 +124,8 @@ type Workspace = {
         | "number";
       required: boolean;
       options?: string[];
+      min?: number;
+      max?: number;
     }>;
   }>;
   survey_publications: Array<{
@@ -125,30 +135,8 @@ type Workspace = {
     state: "published" | "revoked";
     expires_at: string;
   }>;
-  survey_submissions: Array<{
-    id: string;
-    experiment_id: string;
-    survey_plan_version_id: string;
-  }>;
-  survey_answers: Array<{
-    submission_id: string;
-    survey_plan_version_id: string;
-    question_id: string;
-    raw_answer: unknown;
-  }>;
-  observations: Array<{
-    id: string;
-    origin: string;
-    modality: string;
-    observed_at: string;
-    question_attribution?: { planVersionId: string; position: number } | null;
-  }>;
-  classifications: Array<{
-    id: string;
-    observation_id: string;
-    polarity: string;
-    rationale?: string;
-  }>;
+  observations: InterviewObservation[];
+  classifications: InterviewClassification[];
 };
 type TransitionFeedback = { tone: "success" | "error"; message: string };
 const transitions = {
@@ -387,17 +375,22 @@ export default function WorkspacePage({
         >
           2. Manage experiments and results
         </a>
-        {data.links
-          .filter((link) => link.source_type === "opportunity")
-          .map((link) => (
-            <Link
-              key={link.source_row_id}
-              href={`/opportunity/${encodeURIComponent(link.source_row_id)}`}
-              className="rounded focus-visible:outline-2 focus-visible:outline-cyan-300"
-            >
-              Back to source opportunity
+        {data.links.map((link) => {
+          const ref = encodeURIComponent(link.source_row_id);
+          const destinations: Record<string, { href: string; label: string }> = {
+            opportunity: { href: `/opportunity/${ref}`, label: "Back to source opportunity" },
+            scan: { href: `/results?scanId=${ref}`, label: "Back to source Scan" },
+            discover: { href: `/discover?problemId=${ref}#problem-${ref}`, label: "Back to source Discovery" },
+            saved_idea: { href: "/saved", label: "Back to saved ideas" },
+          };
+          const destination = destinations[link.source_type];
+          return destination && (
+            <Link key={`${link.source_type}-${ref}`} href={destination.href}
+              className="rounded focus-visible:outline-2 focus-visible:outline-cyan-300">
+              {destination.label}
             </Link>
-          ))}
+          );
+        })}
       </nav>
       {requestedMethod && (
         <p role="status" className="my-4 text-sm text-cyan-200">
@@ -408,7 +401,8 @@ export default function WorkspacePage({
       )}
       <section className="mt-7">
         <ContextNotice>
-          <p>{description}</p>
+          <p className="whitespace-pre-wrap break-words">{description}</p>
+          <p className="mt-2 text-xs">Study context can guide hypotheses. Human responses and founder-recorded observations appear with their experiments.</p>
           {data.links.map((l) => (
             <p
               key={`${l.source_type}-${l.source_row_id}`}
@@ -691,6 +685,10 @@ export default function WorkspacePage({
                           sessions={data.interview_sessions.filter(
                             (s) => s.experiment_id === e.id,
                           )}
+                          observations={data.observations.filter((observation) =>
+                            e.versions.some((version) => version.id === observation.experiment_version_id),
+                          )}
+                          classifications={data.classifications}
                           onChange={reloadAfterCommand}
                           suggestedQuestions={
                             applicableHandoff?.family === "customer_interview"
@@ -730,22 +728,14 @@ export default function WorkspacePage({
                         )}
                       {v.family === "survey" && (
                         <SurveyWorkspace
+                          key={v.id}
                           versionId={v.id}
+                          lifecycle={v.lifecycle}
                           plans={data.survey_plans.filter(
                             (p) => p.experiment_id === e.id,
                           )}
                           publications={data.survey_publications.filter(
                             (p) => p.experiment_id === e.id,
-                          )}
-                          submissions={data.survey_submissions.filter(
-                            (s) => s.experiment_id === e.id,
-                          )}
-                          answers={data.survey_answers.filter((a) =>
-                            data.survey_submissions.some(
-                              (s) =>
-                                s.id === a.submission_id &&
-                                s.experiment_id === e.id,
-                            ),
                           )}
                           onChange={reloadAfterCommand}
                           suggestedQuestions={
@@ -763,71 +753,6 @@ export default function WorkspacePage({
             )}
           </section>
         </div>
-        <aside
-          aria-label="Authoritative validation evidence"
-          className="grid min-w-0 gap-6 md:grid-cols-2"
-        >
-          <section className={card}>
-            <p className="text-xs font-semibold uppercase tracking-[.18em] text-violet-300">
-              Interview observations
-            </p>
-            <h2 className="mt-2 text-2xl font-semibold">
-              {data.observations.length} observations
-            </h2>
-            {data.observations.length === 0 ? (
-              <>
-                <p className="mt-4 text-sm font-medium">
-                  No interview observations recorded yet.
-                </p>
-                <p className="mt-2 text-sm leading-6 text-slate-400">
-                  Interview observations appear here when you explicitly record
-                  them. Survey responses, interest, prototype activity and MVP
-                  or commercial feedback stay in their respective experiment
-                  panels above.
-                </p>
-              </>
-            ) : (
-              <ul className="mt-4 space-y-3">
-                {data.observations.map((o) => (
-                  <li
-                    key={o.id}
-                    className="rounded-xl bg-white/[.04] p-3 text-sm"
-                  >
-                    <span className="text-slate-200">
-                      {o.origin.replaceAll("_", " ")}
-                    </span>
-                    <span className="block text-xs text-slate-500">
-                      {o.modality.replaceAll("_", " ")} ·{" "}
-                      {displayDate(o.observed_at)}
-                      {o.question_attribution && ` · Planned question ${o.question_attribution.position}`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className={card}>
-            <p className="text-xs font-semibold uppercase tracking-[.18em] text-cyan-300">
-              Classifications
-            </p>
-            {data.classifications.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-400">
-                No classifications recorded.
-              </p>
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {data.classifications.map((c) => (
-                  <Badge
-                    key={c.id}
-                    tone={c.polarity === "contradicting" ? "red" : "neutral"}
-                  >
-                    {c.polarity}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </section>
-        </aside>
       </div>
       {capabilities.privateAiInterpretation && (
         <ValidationIntelligence

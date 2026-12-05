@@ -1,8 +1,26 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/cron": [
+      "./node_modules/pdfjs-dist/package.json",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas/package.json",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas/*.js",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas-linux-*/**/*",
+    ],
+  },
   async headers() {
     return [
+      {
+        source: "/validation/survey/:token",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
       {
         source: "/validation/commercial-intent/:path*",
         headers: [

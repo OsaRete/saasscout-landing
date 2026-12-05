@@ -1,7 +1,6 @@
 import "server-only";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { AuthError, requireUser } from "../../app/api/_utils/auth.ts";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export const SCAN_ACCEPTANCE_VERSION = "scan-acceptance@2" as const;
 
@@ -42,69 +41,8 @@ type AuthenticatedScanUser = Readonly<{ id: string }>;
 type ScanAcceptanceRpcResult = Readonly<Record<string, unknown>>;
 type InsertableSupabaseClient = Pick<SupabaseClient, "from" | "rpc">;
 
-const ALLOWED_ACCEPTANCE_FIELDS = new Set(["market", "audience", "region", "evidence"]);
-const FORBIDDEN_CLIENT_FIELDS = new Set([
-  "id",
-  "scanId",
-  "user_id",
-  "userId",
-  "status",
-  "file_url",
-  "created_at",
-  "updated_at",
-  "acceptedAt",
-  "acceptanceVersion",
-]);
-
 function objectRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype);
-}
-
-function validateKeys(record: Record<string, unknown>) {
-  for (const key of Object.keys(record)) {
-    if (!ALLOWED_ACCEPTANCE_FIELDS.has(key) || FORBIDDEN_CLIENT_FIELDS.has(key)) {
-      throw new ScanAcceptanceError("scan_acceptance_request_invalid");
-    }
-  }
-}
-
-function stringField(record: Record<string, unknown>, key: keyof ScanAcceptanceInput, max: number): string | undefined {
-  const value = record[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new ScanAcceptanceError("scan_acceptance_request_invalid");
-  const trimmed = value.trim().slice(0, max);
-  return trimmed || undefined;
-}
-
-export function validateScanAcceptanceRequest(body: unknown): ScanAcceptanceInput {
-  if (!objectRecord(body)) throw new ScanAcceptanceError("scan_acceptance_request_invalid");
-  validateKeys(body);
-
-  const input = Object.freeze({
-    market: stringField(body, "market", 120),
-    audience: stringField(body, "audience", 120),
-    region: stringField(body, "region", 80),
-    evidence: stringField(body, "evidence", 12_000),
-  });
-
-  if (!input.market && !input.evidence) {
-    throw new ScanAcceptanceError("scan_acceptance_request_invalid");
-  }
-
-  return input;
-}
-
-function readSupabaseConfig(env: NodeJS.ProcessEnv = process.env) {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url) throw new Error("NEXT_PUBLIC_SUPABASE_URL is missing.");
-  if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is missing.");
-  return { url, key };
-}
-
-export function createScanAcceptanceClient(): SupabaseClient {
-  const { url, key } = readSupabaseConfig();
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 export function scanAcceptanceHttpStatusForCode(code: ScanAcceptanceError["code"]): number {
@@ -159,22 +97,4 @@ export async function claimScanExecution(userId: string, scanId: string, request
   const result = normalizeRpcResult(data);
   if (error || !result || typeof result.claimed !== "boolean") throw new ScanAcceptanceError("scan_acceptance_persistence_failed", "The Scan execution could not be claimed.");
   return Object.freeze({ claimed: result.claimed, resultingStatus: result.resulting_status === "processing" || result.resulting_status === "completed" || result.resulting_status === "failed" ? result.resulting_status : null, rejectionCode: typeof result.rejection_code === "string" ? result.rejection_code : null });
-}
-
-export async function runScanAcceptance(request: Request, dependencies: { client?: InsertableSupabaseClient } = {}): Promise<Response> {
-  try {
-    const user = await requireUser(request);
-    const input = validateScanAcceptanceRequest(await request.json());
-    const { buildScanRequestFingerprint } = await import("./request-fingerprint.ts");
-    const fingerprint = buildScanRequestFingerprint(user.id, { intent: { market: input.market, audience: input.audience, region: input.region }, pastedEvidence: input.evidence });
-    const acceptance = await acceptScanRequest(input, { id: user.id }, dependencies.client ?? createScanAcceptanceClient(), fingerprint.fingerprint);
-    return Response.json({ success: true, acceptance });
-  } catch (error) {
-    if (error instanceof AuthError) return Response.json({ success: false, error: "Unauthorized" }, { status: error.status });
-    if (error instanceof ScanAcceptanceError) {
-      const status = scanAcceptanceHttpStatusForCode(error.code);
-      return Response.json({ success: false, error: { code: error.code, message: error.message } }, { status });
-    }
-    return Response.json({ success: false, error: { code: "scan_acceptance_failed", message: "The Scan could not be accepted." } }, { status: 500 });
-  }
 }

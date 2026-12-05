@@ -1,6 +1,6 @@
 export const LIMITS = { label: 200, text: 4_000, jsonBytes: 32_000, list: 50, ingestionKey: 200 } as const;
 
-export type ValidationErrorCode = "unauthenticated" | "not_found" | "validation_owned_lookup_failed" | "invalid_request" | "invalid_hypothesis" | "invalid_experiment_design" | "invalid_lifecycle_transition" | "invalid_evidence_origin" | "invalid_evidence_classification" | "version_conflict" | "idempotency_conflict" | "participant_scope_mismatch" | "constraint_conflict";
+export type ValidationErrorCode = "unauthenticated" | "not_found" | "validation_owned_lookup_failed" | "invalid_request" | "invalid_hypothesis" | "invalid_experiment_design" | "invalid_lifecycle_transition" | "invalid_evidence_origin" | "invalid_evidence_classification" | "version_conflict" | "idempotency_conflict" | "participant_scope_mismatch" | "constraint_conflict" | "rate_limited";
 
 export class ValidationServerError extends Error {
   submissionRejected = false;
@@ -23,7 +23,26 @@ export function text(value: unknown, name: string, max: number = LIMITS.text): s
 export function optionalText(value: unknown, name: string, max: number = LIMITS.text): string | undefined { return value == null ? undefined : text(value, name, max); }
 export function stringList(value: unknown, name: string, required = false): string[] { if (!Array.isArray(value) || value.length > LIMITS.list || (required && !value.length)) throw new ValidationServerError(400, "invalid_request", `${name} must be a bounded${required ? ", non-empty" : ""} string array.`); return value.map((v, i) => text(v, `${name}.${i}`)); }
 export function jsonObject(value: unknown, name: string): Record<string, unknown> { assertObject(value, name); if (Buffer.byteLength(JSON.stringify(value)) > LIMITS.jsonBytes) throw new ValidationServerError(413, "invalid_request", `${name} exceeds ${LIMITS.jsonBytes} bytes.`); return value; }
-export function rejectAuthorityFields(input: Record<string, unknown>) { for (const field of ["owner_id", "ownerId", "created_at", "collected_at", "classified_at", "version_number", "started_at", "completed_at", "cancelled_at", "subject_id", "hypothesis_id", "experiment_id"]) if (field in input) throw new ValidationServerError(400, "invalid_request", `${field} is server-owned.`); }
+export function rejectAuthorityFields(input: Record<string, unknown>) {
+  const fields = [
+    "owner_id", "ownerId", "created_at", "collected_at", "classified_at", "version_number",
+    "started_at", "completed_at", "cancelled_at", "subject_id", "hypothesis_id", "experiment_id",
+    "origin", "evidenceOrigin", "evidence_origin", "collectedBy", "collected_by",
+    "classificationSource", "classification_source", "authorityStatus", "authority_status",
+    "participantIdentity", "participant_identity", "identityAssurance", "identity_assurance",
+    "verifiedIdentity", "verified_identity", "verified", "participantVerified", "participant_verified",
+    "qualificationStatus", "qualification_status", "qualified", "snapshotId", "snapshot_id",
+    "promotionEligible", "promotion_eligible", "evidenceTrustStatus", "evidence_trust_status",
+  ];
+  for (const field of fields) {
+    if (field in input) throw new ValidationServerError(400, "invalid_request", `${field} is server-owned.`);
+  }
+}
+
+export function rejectUnexpectedFields(input: Record<string, unknown>, allowed: readonly string[]) {
+  if (Object.keys(input).some((key) => !allowed.includes(key)))
+    throw new ValidationServerError(400, "invalid_request", "The request includes unsupported fields.");
+}
 
 export function publicSubmissionValidation<T>(operation: () => T): T {
   try {

@@ -1,4 +1,7 @@
 "use client";
+import { ParticipantPrivacyLink } from "@/components/validation/participant-privacy-link";
+import { ParticipantReceipt } from "@/components/validation/participant-receipt";
+import { createParticipantReceipt } from "@/lib/validation/participant-receipt";
 import { useEffect, useRef, useState } from "react";
 import { Button, Field, SelectInput, TextArea } from "@/components/ui";
 import type { PrototypeContent } from "@/lib/validation/prototypes";
@@ -14,12 +17,14 @@ export default function PublicPrototype({ token }: { token: string }) {
     [comment, setComment] = useState(""),
     [website, setWebsite] = useState("");
   const [responseHeld, setResponseHeld] = useState(false);
+  const [receipt, setReceipt] = useState("");
   const entryId = useRef(""),
-    submission = useRef<{
+    submission = useRef<Promise<{
       requestId: string;
       outcome: string;
       comment: string;
-    } | null>(null);
+      code: string;
+    }> | null>(null);
   const base = `/api/public/validation/prototype/${token}`;
   async function request(action: string, payload?: object) {
     const response = await fetch(
@@ -94,18 +99,22 @@ export default function PublicPrototype({ token }: { token: string }) {
   }
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!consent || !outcome || !comment.trim()) return;
+    if (busy || !consent || !outcome || !comment.trim()) return;
     setBusy(true);
     setError("");
     try {
-      submission.current ||= {
-        requestId: crypto.randomUUID(),
-        outcome,
-        comment,
-      };
+      submission.current ??= createParticipantReceipt("interactive_prototype", token)
+        .then((binding) => ({ ...binding, outcome, comment }))
+        .catch(() => {
+          submission.current = null;
+          throw new Error("Could not prepare your submission. Try again.");
+        });
       setResponseHeld(true);
-      await request("submit", submission.current);
+      const { code, ...payload } = await submission.current;
+      const result = await request("submit", payload);
+      if (result.receiptConfirmed === true) setReceipt(code);
       setDone(true);
+      submission.current = null;
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -141,6 +150,12 @@ export default function PublicPrototype({ token }: { token: string }) {
                 <p className="mt-3 text-slate-300">
                   Your response was saved privately for the creator.
                 </p>
+                {receipt ? <ParticipantReceipt code={receipt} /> : (
+                  <p className="mt-3 text-sm text-slate-300">
+                    This acknowledgment did not issue a receipt. Keep the original receipt
+                    if you have one, or see <ParticipantPrivacyLink />.
+                  </p>
+                )}
               </div>
             ) : !started ? (
               <section className="space-y-5 rounded-2xl border border-white/10 p-6">
@@ -156,7 +171,7 @@ export default function PublicPrototype({ token }: { token: string }) {
                 <p className="text-xs text-slate-400">
                   Participation is optional. A cookie lasting up to 30 days
                   groups activity for this link. No name or email is requested.
-                  Close this page to leave before submitting feedback.
+                  Close this page to leave before submitting feedback. <ParticipantPrivacyLink />
                 </p>
                 <Button
                   disabled={!consent || busy}

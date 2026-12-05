@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
 import AppShell from "../../components/app-shell";
-import { mapAuthoritativeWeeklyToDashboard, type AuthoritativeWeeklyProblem } from "../../lib/weekly-intelligence";
+import type { PublishedEdition, WeeklyReaderResponse } from "@/lib/weekly-editorial/contract";
 import {
   Badge,
   Button,
@@ -48,31 +48,6 @@ type SavedIdea = {
   opportunity_id: string;
 };
 
-type WeeklyReport = {
-  id: string;
-  week_start: string;
-  week_end: string;
-  summary: string | null;
-  strongest_trend: string | null;
-  total_sources_analyzed: number | null;
-  external_sources_persisted: number | null;
-  execution_mode: "fresh_market" | "mixed" | "data_moat_fallback" | "insufficient_context" | null;
-  external_provider_state: string | null;
-  execution_contract_version: string | null;
-  average_trend_score: number | null;
-  average_pain_intensity: number | null;
-};
-
-type WeeklyNiche = {
-  id: string;
-  weekly_report_id: string;
-  niche: string;
-  trend_score: number | null;
-  pain_intensity: number | null;
-  source_volume: number | null;
-  movement: string | null;
-};
-
 function formatDate(date: string) {
   return new Date(date).toLocaleDateString("en-US", {
     month: "short",
@@ -81,21 +56,18 @@ function formatDate(date: string) {
   });
 }
 
-function barWidth(value: number | null) {
-  return `${Math.min(100, Math.max(0, Number(value || 0) * 10))}%`;
-}
-
 export default function DashboardPage() {
   const router = useRouter();
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [loadingData, setLoadingData] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
 
   const [scans, setScans] = useState<Scan[]>([]);
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [savedIdeas, setSavedIdeas] = useState<SavedIdea[]>([]);
-  const [weeklyReport, setWeeklyReport] = useState<WeeklyReport | null>(null);
-  const [weeklyNiches, setWeeklyNiches] = useState<WeeklyNiche[]>([]);
+  const [weeklyReport, setWeeklyReport] = useState<PublishedEdition | null>(null);
 
   useEffect(() => {
     async function loadDashboard() {
@@ -128,45 +100,40 @@ export default function DashboardPage() {
         .eq("user_id", user.id)
         .order("created_at", { ascending: false });
 
-      const { data: latestWeeklyRun } = await supabase
-        .from("weekly_intelligence_runs")
-        .select("id,period_start,period_end,summary,total_sources_analyzed,external_sources_persisted,execution_mode,external_provider_state,execution_contract_version")
-        .eq("user_id", user.id)
-        .eq("status", "completed")
-        .order("period_start", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      let weeklyProblemsData: AuthoritativeWeeklyProblem[] = [];
-
-      if (latestWeeklyRun?.id) {
-        const { data } = await supabase
-          .from("weekly_detected_problems")
-          .select("id,run_id,problem_title,affected_niches,pain_score,trend_score")
-          .eq("run_id", latestWeeklyRun.id)
-          .order("trend_score", { ascending: false })
-          .limit(5);
-
-        weeklyProblemsData = data || [];
-      }
-
-      const { weeklyReport: dashboardWeeklyReport, weeklyNiches: dashboardWeeklyNiches } =
-        mapAuthoritativeWeeklyToDashboard(latestWeeklyRun, weeklyProblemsData);
-
       setScans(scansData || []);
       setOpportunities(opportunitiesData || []);
       setSavedIdeas(savedData || []);
-      setWeeklyReport(dashboardWeeklyReport);
-      setWeeklyNiches(dashboardWeeklyNiches);
       setLoadingData(false);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const response = await fetch("/api/weekly-intelligence", {
+          headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store",
+        });
+        if (response.ok) {
+          const result: WeeklyReaderResponse = await response.json();
+          setWeeklyReport(result.editions[0] ?? null);
+        }
+      } catch {
+        // The separately loaded editorial summary cannot block the workspace.
+      }
     }
 
     loadDashboard();
   }, [router]);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    router.push("/login");
+    setSigningOut(true);
+    setLogoutError(false);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) setLogoutError(true);
+      else router.replace("/login");
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setSigningOut(false);
+    }
   }
 
   const savedOpportunities = useMemo(() => {
@@ -211,15 +178,17 @@ export default function DashboardPage() {
             </Button>
             <Button
               onClick={handleLogout}
+              disabled={signingOut}
               variant="ghost"
               className="h-11 px-4 py-0 text-gray-400 hover:text-white"
             >
-              Logout
+              {signingOut ? "Signing out…" : "Logout"}
             </Button>
           </>
         }
       />
 
+      {logoutError && <p role="alert" className="mt-4 text-violet-200">Could not sign out. Please try again.</p>}
       <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           label="Total scans"
@@ -247,10 +216,10 @@ export default function DashboardPage() {
             </Badge>
           </div>
           <h2 className="mt-3 text-3xl font-bold tracking-tight text-white">
-            {weeklyReport ? formatDate(weeklyReport.week_start) : "—"}
+            {weeklyReport ? formatDate(`${weeklyReport.period}T12:00:00Z`) : "—"}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-cyan-200/90">
-            Weekly intelligence status for the active workspace.
+            Most recent shared Weekly edition.
           </p>
         </div>
       </div>
@@ -270,20 +239,18 @@ export default function DashboardPage() {
               </div>
 
               <h2 className="mt-4 max-w-4xl text-3xl font-bold tracking-tight md:text-4xl">
-                {weeklyReport?.strongest_trend
-                  ? `Top monitored problem: ${weeklyReport.strongest_trend}`
-                  : "Latest market intelligence"}
+                Latest market intelligence
               </h2>
 
+              {weeklyReport?.content.synthetic && <p className="mt-4 text-sm font-semibold text-amber-200">Synthetic local acceptance edition</p>}
               <p className="mt-4 max-w-3xl text-base leading-relaxed text-gray-300">
-                {weeklyReport?.summary ||
-                  "Weekly market intelligence will appear here once the first report is generated."}
+                {weeklyReport?.content.brief[0]?.interpretation ||
+                  "SaaSScout publishes market intelligence every Monday morning."}
               </p>
 
               {weeklyReport && (
                 <p className="mt-4 text-sm text-gray-500">
-                  Latest report: {formatDate(weeklyReport.week_start)} -{" "}
-                  {formatDate(weeklyReport.week_end)}
+                  Latest published edition · {formatDate(`${weeklyReport.period}T12:00:00Z`)}
                 </p>
               )}
             </div>
@@ -299,109 +266,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {weeklyReport && weeklyNiches.length > 0 && (
-          <div className="grid gap-4 px-6 pt-6 md:px-8 lg:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-2xl border border-white/10 bg-black/25 p-5 shadow-lg shadow-black/10">
-              <p className="text-sm text-gray-400">Average Weekly signal score</p>
-              <h3 className="mt-2 text-3xl font-bold">
-                {weeklyReport.average_trend_score || 0}
-              </h3>
-              <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full bg-violet-500"
-                  style={{
-                    width: barWidth(weeklyReport.average_trend_score),
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/25 p-5 shadow-lg shadow-black/10">
-              <p className="text-sm text-gray-400">External sources collected</p>
-              <h3 className="mt-2 text-3xl font-bold">
-                {weeklyReport.execution_contract_version === "weekly-execution@1"
-                  ? weeklyReport.external_sources_persisted ?? "Unavailable"
-                  : "Legacy"}
-              </h3>
-              <p className="mt-4 text-sm text-gray-500">
-                {weeklyReport.execution_contract_version === "weekly-execution@1"
-                  ? `${weeklyReport.execution_mode?.replaceAll("_", " ") || "Unknown mode"} · ${weeklyReport.external_provider_state || "Unknown coverage"}`
-                  : "Collection semantics were not stored for this report"}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/25 p-5 shadow-lg shadow-black/10">
-              <p className="text-sm text-gray-400">Avg pain intensity</p>
-              <h3 className="mt-2 text-3xl font-bold">
-                {weeklyReport.average_pain_intensity || 0}
-              </h3>
-              <div className="mt-4 h-3 overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full bg-red-500"
-                  style={{
-                    width: barWidth(weeklyReport.average_pain_intensity),
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-black/25 p-5 shadow-lg shadow-black/10">
-              <p className="text-sm text-gray-400">Strongest signals used</p>
-              <h3 className="mt-2 text-3xl font-bold">
-                {weeklyReport.total_sources_analyzed || 0}
-              </h3>
-              <p className="mt-4 text-sm text-cyan-300">
-                Selected from the persisted Weekly evidence envelope
-              </p>
-            </div>
-          </div>
-        )}
-
-        {weeklyNiches.length > 0 && (
-          <div className="mx-6 mb-6 mt-6 rounded-2xl border border-white/10 bg-black/25 p-5 shadow-lg shadow-black/10 md:mx-8">
-            <div className="mb-5 flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold">Problems under monitoring</h3>
-                <p className="mt-1 text-sm text-gray-500">
-                  Latest persisted Weekly problem scores. High scores do not imply growth.
-                </p>
-              </div>
-
-              <p className="text-xs text-gray-500">Signal / Pain</p>
-            </div>
-
-            <div className="space-y-4">
-              {weeklyNiches.slice(0, 5).map((item) => (
-                <div key={item.id}>
-                  <div className="mb-2 flex items-center justify-between text-sm">
-                    <span className="font-medium text-gray-300">
-                      {item.niche}
-                    </span>
-                    <span className="text-gray-500">
-                      Observed problem
-                    </span>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="h-2.5 overflow-hidden rounded-full bg-white/[0.08]">
-                      <div
-                        className="h-full rounded-full bg-violet-500"
-                        style={{ width: barWidth(item.trend_score) }}
-                      />
-                    </div>
-
-                    <div className="h-2.5 overflow-hidden rounded-full bg-white/[0.08]">
-                      <div
-                        className="h-full rounded-full bg-red-500"
-                        style={{ width: barWidth(item.pain_intensity) }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </Panel>
 
       <div className="mt-8 grid gap-6 xl:grid-cols-3">

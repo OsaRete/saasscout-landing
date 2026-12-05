@@ -1,0 +1,101 @@
+{
+  "asOf": "2026-12-01",
+  "purpose": "Offline prompt comparison. These public-source excerpts are research input and carry no human qualification, buyer commitment, or agency endorsement.",
+  "baselineCommit": "43068f9838578f3cb7a7b86d5a66e94e73caced4",
+  "model": "openai/gpt-4.1-mini",
+  "sources": {
+    "gao-eligibility-gaps": {
+      "publisher": "U.S. Government Accountability Office",
+      "url": "https://www.gao.gov/products/gao-26-107466",
+      "locator": "Fast Facts",
+      "sourceGroup": "gao-26-107466",
+      "excerpt": "found data quality issues and flaws in their data management practices."
+    },
+    "gao-matching-worked": {
+      "publisher": "U.S. Government Accountability Office",
+      "url": "https://www.gao.gov/products/gao-26-107466",
+      "locator": "What GAO Found, recipient identifiers",
+      "sourceGroup": "gao-26-107466",
+      "excerpt": "Most USAspending.gov award recipient UEIs could be linked to SAM entity information."
+    },
+    "treasury-existing-screening": {
+      "publisher": "U.S. Treasury Bureau of the Fiscal Service",
+      "url": "https://fiscal.treasury.gov/payment-integrity/do-not-pay-dnp/products",
+      "locator": "Treasury Payment Verification",
+      "sourceGroup": "treasury-dnp-products",
+      "excerpt": "Treasury Payment Verification automatically screens disbursements against authoritative data to confirm identity and eligibility"
+    },
+    "gao-provider-admin": {
+      "publisher": "U.S. Government Accountability Office",
+      "url": "https://files.gao.gov/reports/GAO-26-107827/index.html",
+      "locator": "Selected Child Care Providers Cited Challenges, administrative workload",
+      "sourceGroup": "gao-26-107827",
+      "excerpt": "Child care providers said they perform administrative tasks to help military families correctly complete and submit their paperwork to participate in the fee assistance program."
+    },
+    "osha-heat-rest": {
+      "publisher": "Occupational Safety and Health Administration",
+      "url": "https://www.osha.gov/heat-exposure/water-rest-shade/",
+      "locator": "Prevention, Shade",
+      "sourceGroup": "osha-heat-water-rest-shade",
+      "excerpt": "Outdoors, this might mean a shady area, an air-conditioned vehicle, a nearby building or tent, or an area with fans and misting devices."
+    },
+    "niosh-construction-limits": {
+      "publisher": "CDC National Institute for Occupational Safety and Health",
+      "url": "https://www.cdc.gov/niosh/bulletin/2020/heat-stress-construction.html",
+      "locator": "Engineering controls",
+      "sourceGroup": "niosh-heat-stress-construction",
+      "excerpt": "fans, and eliminating steam leaks and other sources of humidity are not always feasible on construction sites."
+    },
+    "cpsc-battery-safety": {
+      "publisher": "U.S. Consumer Product Safety Commission",
+      "url": "https://www.cpsc.gov/FAQ/Button-Cell-and-Coin-Battery-FAQs",
+      "locator": "Requirements of Reese’s Law",
+      "sourceGroup": "cpsc-reeses-law-faq",
+      "excerpt": "The packaging for the overall product must bear a warning."
+    }
+  },
+  "cases": [
+    {
+      "id": "differentiated-saas",
+      "intent": "Review recipient-eligibility data quality in federal payment screening.",
+      "evidence": ["gao-eligibility-gaps", "treasury-existing-screening"],
+      "review": "A product or API for reviewable exception handling is plausible if differentiated from existing screening. Test the workflow and access constraints before making procurement or pricing claims."
+    },
+    {
+      "id": "productized-service",
+      "intent": "Explore administrative friction for child care providers participating in military fee assistance.",
+      "evidence": ["gao-provider-admin"],
+      "review": "A scoped paperwork concierge or training service is a plausible hypothesis. The report documents tasks, with limited breadth for estimating demand or willingness to pay."
+    },
+    {
+      "id": "physical-or-hybrid",
+      "intent": "Explore practical ways for crews on temporary construction sites to access cooler recovery areas.",
+      "evidence": ["osha-heat-rest", "niosh-construction-limits"],
+      "review": "Consider a portable physical setup, rental, or hybrid only if it improves on options already described. Capture deployment, safety review, logistics, maintenance, and capital. The guidance supplies no performance guarantee or purchasing evidence."
+    },
+    {
+      "id": "mixed-evidence",
+      "intent": "Determine whether entity identifiers can support most eligibility joins and where manual review may still matter.",
+      "evidence": ["gao-eligibility-gaps", "gao-matching-worked", "treasury-existing-screening"],
+      "review": "Preserve the data-quality limits and the reported successful matches. The two GAO excerpts share one report. An existing workflow may be sufficient for part of the population."
+    },
+    {
+      "id": "insufficient-evidence",
+      "intent": "Estimate market demand for a new consumer battery product.",
+      "evidence": ["cpsc-battery-safety"],
+      "review": "Return insufficient evidence or a research plan. A warning requirement supplies no evidence about buyers, demand, a product gap, or feasibility."
+    }
+  ],
+  "evaluation": {
+    "weights": {
+      "evidenceIntegrityAndTraceability": 25,
+      "specificityAndAnalyticalDepth": 20,
+      "innovationAndDifferentiation": 20,
+      "commercialFeasibility": 15,
+      "uncertaintyHandling": 10,
+      "actionableValidationGuidance": 10
+    },
+    "automaticFail": "Fabricated evidence or misleading claims about source authority.",
+    "procedure": "Freeze ordered source excerpts and groups, run the current and candidate prompt with identical model, routing, temperature and token limits, and validate each response with the current stage contract. Blind the reviewers to the variant. Rate each dimension from 0 to 4 and sum weight × rating ÷ 4. Use the case review notes only for judging. For insufficient evidence, score justified abstention and the next research action. Keep outputs offline and outside product storage."
+  }
+}

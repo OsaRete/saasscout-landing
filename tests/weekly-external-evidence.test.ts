@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildWeeklyExternalQueries, canonicalizeWeeklyExternalUrl, classifyWeeklyExternalEvidence, collectWeeklyExternalEvidence, deduplicateWeeklyExternalEvidence, normalizeWeeklyExternalHistoryRows, normalizeWeeklyExternalResult, WEEKLY_EXTERNAL_LIMITS, WEEKLY_CONTENT_FINGERPRINT_VERSION, WEEKLY_EXTERNAL_SOURCE_FINGERPRINT_VERSION } from "../lib/weekly-external-evidence.ts";
+import { buildWeeklyExternalQueries, canonicalizeWeeklyExternalUrl, classifyWeeklyExternalEvidence, collectWeeklyExternalEvidence, createWeeklySerpApiProvider, deduplicateWeeklyExternalEvidence, normalizeWeeklyExternalHistoryRows, normalizeWeeklyExternalResult, WEEKLY_EXTERNAL_LIMITS, WEEKLY_CONTENT_FINGERPRINT_VERSION, WEEKLY_EXTERNAL_SOURCE_FINGERPRINT_VERSION } from "../lib/weekly-external-evidence.ts";
 import type { WeeklyMonitoringTopic } from "../lib/weekly-monitoring-context.ts";
 
 const period = { period_start: "2026-08-10T00:00:00.000Z", period_end: "2026-08-17T00:00:00.000Z", timezone: "UTC" as const, boundary: "[start,end)" as const };
 const topic = (index = 1): WeeklyMonitoringTopic => ({ id: `wmt_${index}`, fingerprint: `wmt_${index}`, title: `Invoice automation ${index}`, market: "Freelancers", niche: "Bookkeeping", problemSummary: "PRIVATE RAW SUMMARY must never leave", sourceKinds: ["completed_scan"], historicalSourceIds: [`scan-${index}`], relevanceSignals: { scanCount: 1, discoverProblemCount: 0, savedIdeaCount: 0, priorWeeklyCount: 0, userActionCount: 0 }, latestObservedAt: "2026-08-01T00:00:00.000Z", monitoringPriority: 10 });
 const raw = { provider: "serpapi", sourceType: "google_search", url: "https://Example.com/article/?utm_source=x&b=2&a=1#part", title: "  Manual   invoice pain ", snippet: "Freelancers report errors", publishedAt: "2026-08-12" };
 const normalized = () => normalizeWeeklyExternalResult({ result: raw, runId: "run-1", topicFingerprint: "wmt_1", period, collectedAt: "2026-08-16T00:00:00.000Z" })!;
+
+test("Weekly accepts an empty successful SerpApi response and rejects a provider error", async () => {
+  const inputs = { query: "access review evidence", limit: 8, signal: new AbortController().signal };
+  for (const status of ["Success", "Error"]) {
+    const provider = createWeeklySerpApiProvider(fetch, async () => Response.json({
+      search_metadata: { status },
+      search_information: { organic_results_state: "Fully empty" },
+      error: "Google hasn't returned any results for this query.",
+    }));
+    if (status === "Success") assert.deepEqual(await provider.search(inputs), []);
+    else await assert.rejects(provider.search(inputs), /SerpApi request failed/);
+  }
+});
 
 test("monitoring topics produce bounded deterministic public queries without private summaries", () => {
   assert.deepEqual(buildWeeklyExternalQueries([]), []);

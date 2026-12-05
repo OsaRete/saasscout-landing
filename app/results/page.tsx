@@ -6,9 +6,12 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
 import { Button, CardSkeleton, EmptyState, LoadingState } from "../../components/ui";
+import type { ScanResearch } from "../../lib/scan/research-provenance";
+import type { ScanGroundedClaim } from "../../lib/scan/grounding";
 import type { PublicIdeaValidationResponse } from "../../lib/idea-validation";
 import { buildResultsIdeaValidationView } from "../../lib/results/idea-validation-presentation";
 import { RESULTS_IDEA_VALIDATION_MAX_IDEAS } from "../../lib/results/idea-validation-contract";
+import { categoryAssessmentForTitle } from "../../lib/scan/category-card";
 import {
   formatLegacyOpportunityScore,
   getLegacyOpportunityScoreTone,
@@ -57,6 +60,7 @@ type EvidenceAnalysis = {
   willingness_to_pay_signals: string | null;
   opportunity_angles: string | null;
   confidence_score: number | null;
+  research_provenance?: ScanResearch | null;
 };
 
 type ScanSource = {
@@ -69,6 +73,86 @@ type ScanSource = {
   snippet: string | null;
   source_score: number | null;
 };
+
+const reliabilityLabels: Record<ScanResearch["reliability"], string> = {
+  insufficient_evidence: "Insufficient evidence",
+  single_source: "Single source",
+  limited_support: "Limited support",
+  corroborated: "Multiple cited sources",
+  contradicted: "Contradictory evidence",
+};
+
+function ReviewClaim({ claim, scanId }: { claim: ScanGroundedClaim; scanId: string }) {
+  return (
+    <li className="break-words">
+      <span className="font-semibold">{claim.groundingMode === "inference" ? "AI inference" : "Source-linked analysis"}</span>{" "}
+      {claim.text}
+      {claim.inferenceReason && <p className="text-gray-400">{claim.inferenceReason}</p>}
+      {claim.evidenceRefs.map(({ evidenceId, relevance }) => (
+        <a key={evidenceId} className="ml-2 text-cyan-300 underline" href={`#${scanId}-${evidenceId}`}>
+          {evidenceId}{relevance === "contradicting" ? " (contradicting)" : relevance === "supporting" ? " (supporting)" : ""}
+        </a>
+      ))}
+    </li>
+  );
+}
+
+function ScanResearchReview({ research, scanId }: { research: ScanResearch; scanId: string }) {
+  const { problemClaims, solution } = research;
+  const groups = [
+    { label: "Problem, audience, and workflow", claims: [problemClaims.audience_summary, problemClaims.evidence_summary, ...problemClaims.pain_points, ...problemClaims.workflow_problems, ...problemClaims.repeated_patterns] },
+    { label: "Commercial signals", claims: problemClaims.willingness_to_pay_signals },
+    { label: "Current alternatives", claims: solution.existingSolutionAssessment.knownAlternatives.flatMap((alternative) => [...alternative.observedStrengths, ...alternative.observedWeaknesses]) },
+    { label: "Solution hypotheses", claims: [solution.recommendation, ...solution.innovationAssessment.proposedDifferentiation] },
+    { label: "Unknowns, constraints, and risks", claims: [...solution.validationReadiness.criticalUnknowns, ...solution.innovationAssessment.feasibilityConstraints, ...solution.keyAssumptions, ...solution.risks] },
+    { label: "Next validation step", claims: [solution.nextValidationAction, solution.validationReadiness.successSignal, solution.validationReadiness.failureSignal] },
+  ];
+
+  return (
+    <div className="mt-6 space-y-4">
+      <h4 className="font-semibold">Current Scan grounding</h4>
+      <p className="text-sm text-violet-200">{reliabilityLabels[research.reliability]} · Evidence support heuristic {research.supportScore}/10</p>
+      {solution.validationReadiness.readiness === "not_ready" && (
+        <p className="text-sm text-gray-300">The current evidence is insufficient to recommend a solution. Review the next validation step.</p>
+      )}
+      {research.discovery && <p className="text-sm text-gray-300">This Scan used Discovery context and retained the cited original excerpts below.</p>}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {groups.filter(({ claims }) => claims.length > 0).map(({ label, claims }) => (
+          <div key={label} className="rounded-2xl border border-white/10 p-4">
+            <h4 className="font-semibold">{label}</h4>
+            <ul className="mt-3 space-y-3 text-sm text-gray-300">
+              {claims.map((claim, index) => <ReviewClaim key={index} claim={claim} scanId={scanId} />)}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <h4 id={`scan-${scanId}-evidence`} className="scroll-mt-5 font-semibold">Evidence excerpts</h4>
+      {research.evidence.map((item) => (
+        <div key={item.evidenceId} id={`${scanId}-${item.evidenceId}`} className="scroll-mt-5 rounded-2xl border border-white/10 p-4 text-sm">
+          <p className="font-semibold">{item.title || item.sourceKind.replaceAll("_", " ")} · {item.evidenceId}</p>
+          {item.discoveryCitations?.length ? item.discoveryCitations.map((citation) => (
+            <div key={citation.evidenceId} className="mt-2 text-gray-300">
+              <a className="text-cyan-300 underline" href={citation.url} target="_blank" rel="noreferrer">{citation.title}</a>
+              <span className="ml-2">{citation.relationship === "contradicts" ? "Contradictory report" : "Supporting report"}</span>
+              <blockquote>“{citation.excerpt}”</blockquote>
+            </div>
+          )) : (
+            <>
+              {item.weeklySources?.length ? item.weeklySources.map((source) => (
+                <div key={source.id} className="mt-2 text-gray-300">
+                  <a className="text-cyan-300 underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                  <p>Indexed excerpt · Published {source.publishedAt || "date unknown"}{source.stance && ` · ${source.stance}`}</p>
+                  <blockquote>“{source.excerpt}”</blockquote>
+                </div>
+              )) : <blockquote className="mt-2 whitespace-pre-line break-words text-gray-300">{item.excerpt}</blockquote>}
+              {item.excerptTruncated && <p className="mt-2 text-gray-400">Only part of the source text is shown.</p>}
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function splitByPipe(value: string | null) {
   return String(value || "")
@@ -233,18 +317,7 @@ export default function ResultsPage() {
       setEvidenceAnalyses(analysisData);
       setScanSources(sourcesData);
 
-      const opportunitiesForValidation = (opportunitiesData || []).map((opportunity) => {
-        const scan = (scansData || []).find((item) => item.id === opportunity.scan_id);
-        const analysis = analysisData.find((item) => item.scan_id === opportunity.scan_id);
-
-        return {
-          id: opportunity.id,
-          title: opportunity.title,
-          summary: opportunity.mvp || opportunity.pricing,
-          problem: opportunity.pain || analysis?.evidence_summary || undefined,
-          audience: opportunity.customer || scan?.audience || analysis?.audience_summary || undefined,
-        };
-      });
+      const opportunitiesForValidation = (opportunitiesData || []).map(({ id }) => ({ id }));
 
       const contractCompatibleValidationIdeas = opportunitiesForValidation.slice(0, RESULTS_IDEA_VALIDATION_MAX_IDEAS);
 
@@ -287,6 +360,22 @@ export default function ResultsPage() {
       year: "numeric",
     });
   }
+
+  useEffect(() => {
+    if (loadingData) return;
+    const { hash, pathname, search } = window.location;
+    const params = new URLSearchParams(search);
+    const scanId = params.get("scanId") ?? "";
+    const scanTarget = /^[0-9a-f-]{36}$/i.test(scanId)
+      ? `scan-${scanId}${params.get("section") === "evidence" ? "-evidence" : ""}` : null;
+    const legacyTarget = /^#scan-[0-9a-f-]+$/i.test(hash) ? hash.slice(1) : null;
+    const target = scanTarget ?? legacyTarget;
+    if (scanTarget && hash) window.history.replaceState(window.history.state, "", pathname + search);
+    if (target) {
+      const element = document.getElementById(target) ?? document.getElementById(`scan-${scanId}`);
+      element?.scrollIntoView();
+    }
+  }, [loadingData]);
 
   function getOpportunitiesForScan(scanId: string) {
     return opportunities.filter((opportunity) => opportunity.scan_id === scanId);
@@ -441,8 +530,9 @@ export default function ResultsPage() {
           ) : (
             <div className="space-y-10">
               {scans.map((scan, index) => {
-                const scanOpportunities = getOpportunitiesForScan(scan.id);
-                const evidenceAnalysis = getEvidenceAnalysisForScan(scan.id);
+                const scanOpportunities = scan.status === "completed" ? getOpportunitiesForScan(scan.id) : [];
+                const evidenceAnalysis = scan.status === "completed" ? getEvidenceAnalysisForScan(scan.id) : undefined;
+                const research = evidenceAnalysis?.research_provenance?.version === "scan-research@1" ? evidenceAnalysis.research_provenance : null;
                 const sources = getSourcesForScan(scan.id);
                 const sourceTypes = getSourceTypesForScan(scan.id);
                 const painPoints = splitByPipe(evidenceAnalysis?.pain_points || null);
@@ -456,6 +546,7 @@ export default function ResultsPage() {
                 return (
                   <div
                     key={scan.id}
+                    id={`scan-${scan.id}`}
                     className="rounded-3xl border border-white/10 bg-[#0B1020] p-7 shadow-2xl"
                   >
                     <div className="flex flex-col gap-6 border-b border-white/10 pb-6 lg:flex-row lg:items-start lg:justify-between">
@@ -471,6 +562,12 @@ export default function ResultsPage() {
                         <p className="mt-4 max-w-3xl leading-relaxed text-gray-400">
                           Created on {formatDate(scan.created_at)}
                         </p>
+                        {scan.status === "completed" && (
+                          <Link className="mt-3 inline-block text-sm text-cyan-200 underline"
+                            href={`/validation/new?sourceType=scan&sourceId=${encodeURIComponent(scan.id)}`}>
+                            Validate a hypothesis from this scan
+                          </Link>
+                        )}
                       </div>
 
                       <div className="w-fit rounded-2xl border border-violet-500/30 bg-violet-500/10 px-6 py-4 text-center">
@@ -596,12 +693,15 @@ export default function ResultsPage() {
 
                           <div className="w-fit rounded-2xl border border-violet-400/30 bg-black/20 px-5 py-4 text-center">
                             <p className="text-2xl font-bold text-violet-100">
-                              {sources.length}
+                              {research?.evidence.length ?? sources.length}
                             </p>
                             <p className="text-xs text-gray-400">evidence sources</p>
                           </div>
                         </div>
 
+                        {research ? <ScanResearchReview research={research} scanId={scan.id} /> : (
+                          <>
+                        <p className="mt-4 text-sm text-gray-400">Historical claim and source provenance is unavailable.</p>
                         <div className="mt-6 grid gap-5 lg:grid-cols-3">
                           <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
                             <h4 className="font-semibold text-white">
@@ -675,6 +775,8 @@ export default function ResultsPage() {
                             </p>
                           </div>
                         )}
+                          </>
+                        )}
                       </div>
                     )}
 
@@ -682,7 +784,12 @@ export default function ResultsPage() {
                       {scanOpportunities.length === 0 ? (
                         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
                           <p className="text-gray-400">
-                            No opportunities found for this scan yet.
+                            {scan.status === "processing" || scan.status === "pending"
+                              ? "This Scan is still processing. Reopen Scan history to check its status."
+                              : scan.status === "failed"
+                                ? "This Scan failed. Return to Scan to retry."
+                                : research ? "This Scan returned research without a solution to pursue."
+                                  : "No opportunities are recorded for this Scan."}
                           </p>
                         </div>
                       ) : (
@@ -691,6 +798,9 @@ export default function ResultsPage() {
                           const saving = savingId === opportunity.id;
 
                           const validation = ideaValidations[opportunity.id];
+                          const category = categoryAssessmentForTitle(research?.solution, opportunity.title);
+                          const validationStep = category?.category === research?.solution.recommendedCategory
+                            ? research?.solution.nextValidationAction : undefined;
                           const validationView = validation
                             ? buildResultsIdeaValidationView(validation)
                             : null;
@@ -721,11 +831,11 @@ export default function ResultsPage() {
                                           tone="violet"
                                         />
                                       )}
-                                      <InfoBadge
+                                      {!category && opportunity.difficulty && <InfoBadge
                                         label="Difficulty"
                                         value={opportunity.difficulty}
                                         tone="amber"
-                                      />
+                                      />}
                                       {(scan.market || evidenceAnalysis?.inferred_market) && (
                                         <InfoBadge
                                           label="Market"
@@ -740,7 +850,7 @@ export default function ResultsPage() {
                                     </div>
 
                                     <p className="mt-6 text-sm font-semibold uppercase tracking-[0.28em] text-cyan-300">
-                                      Evidence-backed opportunity intelligence
+                                      Solution hypothesis
                                     </p>
 
                                     <h3 className="mt-3 text-3xl font-bold tracking-tight text-white md:text-4xl">
@@ -752,7 +862,7 @@ export default function ResultsPage() {
                                     className={`shrink-0 rounded-3xl border px-6 py-5 text-center ${scoreTone.ring}`}
                                   >
                                     <p className="text-[11px] font-semibold uppercase tracking-[0.24em] opacity-75">
-                                      Engine Confidence
+                                      {validationView ? "Validation assessment" : "Solution fit estimate"}
                                     </p>
                                     <div className="mt-3 flex items-end justify-center gap-1">
                                       <span className="text-5xl font-black leading-none">
@@ -772,17 +882,22 @@ export default function ResultsPage() {
                               {validation && validationView && (
                                 <section className="border-b border-white/10 bg-black/20 p-6 md:p-8">
                                   <p className="text-xs font-semibold uppercase tracking-[0.26em] text-violet-200">
-                                    Evidence Alignment
+                                    Evidence Alignment · Prior internal evidence
                                   </p>
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-300">
-                                    Evidence Alignment measures how strongly an idea aligns with market intelligence SaaSScout already has.
+                                    This comparison uses earlier owner-scoped Scan evidence and excludes reused sources and generated records.
                                   </p>
                                   <h4 className="mt-3 text-xl font-semibold text-white">
                                     {validationView.statusLabel}
                                   </h4>
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-300">
-                                    {validation.evidenceSummary}
+                                    {validation.status === "insufficient_evidence"
+                                      ? "No eligible prior evidence with a clear direction matched this opportunity."
+                                      : validation.evidenceSummary}
                                   </p>
+                                  {Boolean(validation.mixedPriorEvidenceCount) && <p className="mt-3 text-sm text-gray-300">
+                                    {validation.mixedPriorEvidenceCount} related earlier Scan(s) recorded both supporting and contradicting excerpts.
+                                  </p>}
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-400">
                                     {validationView.recommendationText}
                                   </p>
@@ -846,29 +961,40 @@ export default function ResultsPage() {
                                   </div>
                                   <div className="lg:col-span-7">
                                     <IntelligencePanel
-                                      eyebrow="Initial product wedge"
-                                      title="Suggested MVP"
+                                      eyebrow="Solution hypothesis"
+                                      title="Proposed mechanism"
                                     >
-                                      {opportunity.mvp}
+                                      {category?.rationale.text ?? opportunity.mvp}
                                     </IntelligencePanel>
                                   </div>
                                   <div className="lg:col-span-7">
                                     <IntelligencePanel
-                                      eyebrow="Monetization signal"
-                                      title="Pricing direction"
+                                      eyebrow="Current Scan"
+                                      title="Reported commercial signals"
                                       accent="cyan"
                                     >
                                       {opportunity.pricing}
                                     </IntelligencePanel>
                                   </div>
-                                  <div className="lg:col-span-5">
+                                  {!category && opportunity.difficulty && <div className="lg:col-span-5">
                                     <IntelligencePanel
                                       eyebrow="Execution load"
                                       title="Build difficulty"
                                     >
                                       {opportunity.difficulty}
                                     </IntelligencePanel>
-                                  </div>
+                                  </div>}
+                                  {category && [
+                                    { title: "Potential advantages", claims: category.advantages },
+                                    { title: "Constraints and prerequisites", claims: [...category.limitations, ...category.prerequisites] },
+                                    { title: "Next validation experiment", claims: validationStep ? [validationStep] : [] },
+                                  ].filter(({ claims }) => claims.length).map(({ title, claims }) => (
+                                    <div key={title} className="lg:col-span-6">
+                                      <IntelligencePanel eyebrow="Category assessment" title={title}>
+                                        <ul className="space-y-3">{claims.map((claim, index) => <ReviewClaim key={index} claim={claim} scanId={scan.id} />)}</ul>
+                                      </IntelligencePanel>
+                                    </div>
+                                  ))}
                                 </section>
 
                                 {sources.length > 0 && (
@@ -901,12 +1027,15 @@ export default function ResultsPage() {
                                     View Intelligence Report
                                   </Link>
 
-                                  <Link
-                                    href={`/sources?scanId=${scan.id}`}
-                                    className="rounded-2xl border border-cyan-400/25 px-5 py-3 text-center font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
-                                  >
-                                    External Sources
-                                  </Link>
+                                  {research ? (
+                                    <a href={`#scan-${scan.id}-evidence`} className="rounded-2xl border border-cyan-400/25 px-5 py-3 text-center font-semibold text-cyan-100 transition hover:bg-cyan-400/10">
+                                      Review evidence
+                                    </a>
+                                  ) : (
+                                    <Link href={`/sources?scanId=${scan.id}`} className="rounded-2xl border border-cyan-400/25 px-5 py-3 text-center font-semibold text-cyan-100 transition hover:bg-cyan-400/10">
+                                      External Sources
+                                    </Link>
+                                  )}
 
                                   <button
                                     onClick={() => handleSaveIdea(opportunity.id)}

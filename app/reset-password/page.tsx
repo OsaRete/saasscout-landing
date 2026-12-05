@@ -1,9 +1,11 @@
 "use client";
 
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { supabase } from "../supabase";
+import { AUTH_UNAVAILABLE, LOCAL_APP_ORIGIN, LOCAL_ORIGIN_MESSAGE, authCallbackUrl } from "@/lib/auth/browser-auth";
 
 export default function ResetPasswordPage() {
   const [email, setEmail] = useState("");
@@ -13,21 +15,28 @@ export default function ResetPasswordPage() {
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
 
+    if (loading) return;
+    const redirectTo = authCallbackUrl();
+    if (!redirectTo) {
+      setMessage(LOCAL_ORIGIN_MESSAGE);
+      return;
+    }
     setLoading(true);
     setMessage("");
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/update-password`,
-    });
-
-    if (error) {
-      setMessage(error.message);
-    } else {
-      setMessage("Password reset email sent. Please check your inbox.");
-      setEmail("");
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo });
+      // Email-specific delivery failures must produce the same response as unknown addresses.
+      if (isAuthRetryableFetchError(error)) {
+        setMessage(AUTH_UNAVAILABLE);
+      } else {
+        setMessage("If the address can receive a reset link, you’ll get an email shortly. Open it in this browser.");
+      }
+    } catch {
+      setMessage(AUTH_UNAVAILABLE);
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }
 
   return (
@@ -56,13 +65,16 @@ export default function ResetPasswordPage() {
           </p>
 
           <form onSubmit={handleResetPassword} className="mt-8 space-y-4">
+            <label htmlFor="reset-email" className="block text-sm text-gray-300">Email address</label>
             <input
+              id="reset-email"
               type="email"
+              autoComplete="email"
               required
               placeholder="Email address"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none transition focus:border-violet-500"
+              className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-white outline-none transition focus:border-violet-400 focus-visible:ring-2 focus-visible:ring-violet-400"
             />
 
             <button
@@ -75,8 +87,10 @@ export default function ResetPasswordPage() {
           </form>
 
           {message && (
-            <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-gray-300">
-              {message}
+            <div role="status" className="mt-5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-gray-300">
+              {message === LOCAL_ORIGIN_MESSAGE
+                ? <a href={`${LOCAL_APP_ORIGIN}/reset-password`} className="text-violet-300 underline">{message}</a>
+                : message}
             </div>
           )}
         </div>

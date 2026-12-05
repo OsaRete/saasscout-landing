@@ -1,5 +1,6 @@
 import { AuthError, requireUser } from "../../_utils/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/server-admin";
+import { getPublicBetaStatus } from "@/lib/auth/public-beta";
 import { resolveUserCapabilities } from "@/lib/auth/user-capabilities";
 
 export const runtime = "nodejs";
@@ -21,7 +22,8 @@ export async function GET(request: Request) {
     return Response.json({ capabilities: { ...capabilities, isOwnerAdministrator: owner, scansThisMonth: scans.count, discoveriesThisMonth: discoveries.count, unlimitedScans: owner || capabilities.unlimitedScans } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof AuthError) {
-      return Response.json({ error: error.message }, { status: error.status, headers: { "Cache-Control": "private, no-store" } });
+      const publicBeta = error.status === 403 ? await getPublicBetaStatus() : undefined;
+      return Response.json({ error: error.message, publicBeta }, { status: error.status, headers: { "Cache-Control": "private, no-store" } });
     }
     return Response.json({ error: "Capabilities unavailable" }, { status: 500, headers: { "Cache-Control": "private, no-store" } });
   }

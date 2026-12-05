@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { SCAN_ACCEPTANCE_VERSION, ScanAcceptanceError, acceptScanRequest, validateScanAcceptanceRequest } from "../lib/scan/acceptance.ts";
+import { SCAN_ACCEPTANCE_VERSION, ScanAcceptanceError, acceptScanRequest } from "../lib/scan/acceptance.ts";
 
 function mockRpcClient(result: { data: unknown; error: unknown } = { data: { scan_id: "scan-123", disposition: "created", existing_status: null, execution_claim_required: true, unlimited_entitlement_used: false, attempt_number: 1, retry_of_scan_id: null, accepted: true, rejection_code: null }, error: null }) {
   const calls: unknown[] = [];
@@ -15,11 +15,10 @@ function mockRpcClient(result: { data: unknown; error: unknown } = { data: { sca
 }
 
 test("valid Scan requests are accepted with a stable server contract", async () => {
-  const input = validateScanAcceptanceRequest({ market: " Agencies ", audience: " Owners ", region: " US ", evidence: " Manual reporting " });
+  const input = { market: "Agencies", audience: "Owners", region: "US", evidence: "Manual reporting" };
   const client = mockRpcClient();
   const acceptance = await acceptScanRequest(input, { id: "user-1" }, client as never, "a".repeat(64));
 
-  assert.deepEqual(input, { market: "Agencies", audience: "Owners", region: "US", evidence: "Manual reporting" });
   assert.deepEqual(acceptance, { version: SCAN_ACCEPTANCE_VERSION, scanId: "scan-123", disposition: "created", existingStatus: null, executionClaimRequired: true, unlimitedEntitlementUsed: false, attemptNumber: 1, retryOfScanId: null });
   assert.deepEqual(Object.keys(acceptance), ["version", "scanId", "disposition", "existingStatus", "executionClaimRequired", "unlimitedEntitlementUsed", "attemptNumber", "retryOfScanId"]);
   assert.deepEqual(client.calls, [{ functionName: "accept_scan_request_v2", args: { p_user_id: "user-1", p_request_fingerprint: "a".repeat(64), p_market: "Agencies", p_audience: "Owners", p_region: "US", p_evidence: "Manual reporting" } }]);
@@ -66,18 +65,6 @@ test("repeated requests cannot increment usage twice because usage is owned by o
   assert.match(migration, /UPDATE public\.user_profiles\s+SET scans_used = scans_used \+ 1/s);
 });
 
-test("invalid Scan acceptance requests are rejected before persistence", () => {
-  for (const body of [null, [], {}, { audience: "owners" }, { market: 1 }, { market: "x", status: "processing" }, { evidence: "x", user_id: "attacker" }, { scanId: "client" }]) {
-    assert.throws(() => validateScanAcceptanceRequest(body), ScanAcceptanceError);
-  }
-});
-
-test("browser cannot bypass acceptance by owning server fields", () => {
-  assert.throws(() => validateScanAcceptanceRequest({ market: "x", id: "client-id" }), ScanAcceptanceError);
-  assert.throws(() => validateScanAcceptanceRequest({ evidence: "x", file_url: "client-path" }), ScanAcceptanceError);
-  assert.throws(() => validateScanAcceptanceRequest({ evidence: "x", acceptedAt: "now" }), ScanAcceptanceError);
-});
-
 test("acceptance persistence failures are controlled", async () => {
   const client = mockRpcClient({ data: null, error: { message: "denied" } });
   await assert.rejects(() => acceptScanRequest({ market: "Agencies" }, { id: "user-1" }, client as never, "a".repeat(64)), (error) => error instanceof ScanAcceptanceError && error.code === "scan_acceptance_persistence_failed");
@@ -95,14 +82,15 @@ test("Scan UI delegates acceptance and legacy processing to the server workflow"
   assert.match(orchestration, /claimScanExecution/);
   assert.doesNotMatch(page, /\.from\("scan"\)\s*\.insert/s);
   assert.doesNotMatch(page, /scans_used:\s*newScansUsed/);
-  assert.match(route, /runScanAcceptance/);
+  assert.match(route, /status: 410/);
+  assert.doesNotMatch(route, /acceptScanRequest|runScanAcceptance|\.rpc\(/);
 });
 
 test("acceptance clients use server-only service role credentials", () => {
   const acceptance = readFileSync("lib/scan/acceptance.ts", "utf8");
   const orchestration = readFileSync("lib/scan/server-orchestration.ts", "utf8");
 
-  assert.match(acceptance, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(acceptance, /import "server-only"/);
   assert.doesNotMatch(acceptance, /NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY/);
   assert.doesNotMatch(acceptance, /Authorization:\s*`Bearer/);
   assert.match(orchestration, /SUPABASE_SERVICE_ROLE_KEY/);

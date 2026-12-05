@@ -9,7 +9,7 @@ const rootLayout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "
 
 test("persistent workspace exposes exactly three desktop display modes", () => {
   for (const label of ["Dashboard", "New Scan", "Discover Opportunities", "Scan History", "Opportunities", "Saved Ideas", "Weekly Intelligence"]) assert.match(shell, new RegExp(label));
-  assert.match(rootLayout, /<AppShell>\{children\}<\/AppShell>/);
+  assert.match(rootLayout, /<AppShell>\s*<BetaWorkspaceAccess[^>]*>\{children\}<\/BetaWorkspaceAccess>\s*<\/AppShell>/);
   assert.match(shell, /type SidebarDisplayMode = "expanded" \| "collapsed" \| "hover"/);
   assert.deepEqual([...shell.matchAll(/value: "(expanded|collapsed|hover)"/g)].map((match) => match[1]), ["expanded", "collapsed", "hover"]);
   assert.match(shell, /data-sidebar-mode=\{sidebarMode\}/);
@@ -52,10 +52,9 @@ test("sidebar behavior control and mobile drawer preserve accessible navigation"
 test("dashboard has truthful empty and partial intelligence states", () => {
   assert.match(dashboard, /No scans yet/);
   assert.match(dashboard, /No saved ideas yet/);
-  assert.match(dashboard, /Weekly market intelligence will appear here once the first report is generated/);
-  assert.match(dashboard, /Collection semantics were not stored for this report/);
-  assert.doesNotMatch(dashboard, /Strongest trend:/);
-  assert.match(dashboard, /High scores do not imply growth/);
+  assert.match(dashboard, /SaaSScout publishes market intelligence every Monday morning/);
+  assert.match(dashboard, /Latest published edition/);
+  assert.doesNotMatch(dashboard, /Strongest trend:|Average Weekly signal score/);
 });
 
 test("latest Weekly projection preserves collected-versus-used semantics", () => {

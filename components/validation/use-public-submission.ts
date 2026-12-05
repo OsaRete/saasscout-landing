@@ -1,8 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { PublicSubmission } from "@/lib/validation/public-submission";
-export function usePublicSubmission() {
+import { createParticipantReceipt, type ParticipantReceiptMethod } from "@/lib/validation/participant-receipt";
+export function usePublicSubmission(method: ParticipantReceiptMethod, token?: string) {
   const request = useRef(new PublicSubmission());
+  const pendingReceipt = useRef("");
+  const [receipt, setReceipt] = useState("");
   const [state, setState] = useState({
     busy: false,
     held: false,
@@ -20,8 +23,10 @@ export function usePublicSubmission() {
     );
     return () => clearTimeout(timer);
   }, [state.waiting, state.retryAt]);
-  async function submit(url: string, payload: () => object) {
+  async function submit(url: string, payload: (requestId: string) => object) {
+    if (!token) return;
     const current = request.current;
+    if (current.busy || current.done) return;
     const update = () =>
       setState({
         busy: current.busy,
@@ -31,10 +36,20 @@ export function usePublicSubmission() {
         waiting: current.retryAt > Date.now(),
         retryAt: current.retryAt,
       });
-    const result = current.send(url, payload);
+    const result = current.send(url, async () => {
+      const next = await createParticipantReceipt(method, token);
+      pendingReceipt.current = next.code;
+      return payload(next.requestId);
+    });
     update();
     setError(await result);
+    if (current.done) {
+      setReceipt(pendingReceipt.current);
+      pendingReceipt.current = "";
+    } else if (current.body === null) {
+      pendingReceipt.current = "";
+    }
     update();
   }
-  return { submit, ...state, error };
+  return { submit, ...state, error, receipt };
 }

@@ -19,7 +19,6 @@ type Scan = {
 type EvidenceAnalysis = {
   scan_id: string;
   inferred_market: string | null;
-  confidence_score: number | null;
 };
 
 type Opportunity = {
@@ -66,7 +65,7 @@ export default function ScansPage() {
       if (scanIds.length > 0) {
         const { data: analysisRows, error: analysisError } = await supabase
           .from("evidence_analysis")
-          .select("scan_id, inferred_market, confidence_score")
+          .select("scan_id, inferred_market")
           .in("scan_id", scanIds);
 
         if (analysisError) console.error(analysisError);
@@ -281,7 +280,7 @@ export default function ScansPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3 sm:min-w-[260px]">
+                      <div className="grid gap-3 sm:min-w-[180px]">
                         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-center">
                           <p className="text-2xl font-bold">
                             {opportunityCount}
@@ -291,18 +290,9 @@ export default function ScansPage() {
                           </p>
                         </div>
 
-                        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-center">
-                          <p className="text-2xl font-bold">
-                            {analysis?.confidence_score || "-"}
-                          </p>
-                          <p className="mt-1 text-xs text-gray-500">
-                            confidence
-                          </p>
-                        </div>
-
                         <Link
-                          href="/results"
-                          className="col-span-2 rounded-xl bg-violet-600 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-violet-500"
+                          href={`/results?scanId=${scan.id}`}
+                          className="rounded-xl bg-violet-600 px-5 py-3 text-center text-sm font-semibold text-white hover:bg-violet-500"
                         >
                           View Results
                         </Link>

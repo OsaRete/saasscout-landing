@@ -5,6 +5,18 @@ export const SURVEY_PLAN_GUIDANCE = ["Keep surveys short: 5–10 high-value ques
 
 export type SurveyAnswer = Readonly<{ questionRef: string; value: string | number | readonly string[] }>;
 
+export const SURVEY_RESULT_PAGE_SIZE = 20;
+export type SurveyQuestionnaireResults = {
+  submissionCount: number;
+  questions: Array<{
+    questionRef: string;
+    answered: number;
+    choices: Array<{ value: string; count: number }>;
+    numbers: { min: number | null; max: number | null; mean: number | null } | null;
+    values: Array<string | number>;
+  }>;
+};
+
 export function validateSurveyAnswers(questions: readonly SurveyQuestion[], answers: unknown): SurveyAnswer[] {
   if (!Array.isArray(answers) || answers.length > questions.length || answers.length > 15) throw new Error("Answers must be a bounded array.");
   const byId = new Map(questions.map(question => [question.questionRef, question]));
@@ -12,6 +24,8 @@ export function validateSurveyAnswers(questions: readonly SurveyQuestion[], answ
   const normalized = answers.map((raw, index) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Answer ${index + 1} is malformed.`);
     const record = raw as Record<string, unknown>; const questionRef = record.questionRef;
+    if (Object.keys(record).some(key => key !== "questionRef" && key !== "value"))
+      throw new Error(`Answer ${index + 1} includes unsupported fields.`);
     if (typeof questionRef !== "string" || seen.has(questionRef) || !byId.has(questionRef)) throw new Error("Answer references an unknown or duplicate question.");
     seen.add(questionRef); const question = byId.get(questionRef)!; const value = record.value;
     if (question.type === "single_choice" && (typeof value !== "string" || !question.options?.includes(value))) throw new Error("A choice answer is outside the allowed options.");

@@ -1,4 +1,7 @@
 import {
+  SCAN_EVIDENCE_REFERENCE_RELEVANCES,
+  SCAN_GROUNDED_CLAIM_MAX_LENGTH,
+  SCAN_INFERENCE_REASON_MAX_LENGTH,
   summarizeScanGrounding,
   validateScanGroundedClaim,
   type ScanGroundedClaim,
@@ -92,16 +95,20 @@ export type GenerateOpportunitiesOutput = {
   groundingSummary: ScanGroundingSummary;
 };
 
-const ANALYZE_STRING_FIELDS = [
+const ANALYZE_SCALAR_STRING_FIELDS = [
   "inferred_market",
   "audience_summary",
   "evidence_summary",
+] as const;
+const ANALYZE_LIST_FIELDS = [
   "pain_points",
   "repeated_patterns",
   "workflow_problems",
   "willingness_to_pay_signals",
   "opportunity_angles",
 ] as const;
+const ANALYZE_STRING_FIELDS = [...ANALYZE_SCALAR_STRING_FIELDS, ...ANALYZE_LIST_FIELDS] as const;
+const ANALYZE_SCALAR_GROUNDING_FIELDS = [...ANALYZE_SCALAR_STRING_FIELDS, "confidence_score"] as const;
 
 const OPPORTUNITY_STRING_FIELDS = [
   "title",
@@ -127,6 +134,54 @@ export const SCAN_OUTPUT_SCORE_RANGE = Object.freeze({
 const MAX_STRING_LENGTH = 1200;
 const MAX_TITLE_LENGTH = 160;
 const OPPORTUNITY_COUNT = 3;
+
+function strictObject(properties: Record<string, unknown>) {
+  return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+// Strict structured output requires every key within an object shape. Separate
+// branches preserve optional reference relevance and inference-only reasons.
+export function analyzeEvidenceResponseSchema() {
+  const claim = { $ref: "#/$defs/claim" };
+  const reference = { $ref: "#/$defs/reference" };
+  const text = { type: "string", minLength: 1, maxLength: SCAN_GROUNDED_CLAIM_MAX_LENGTH };
+  const evidenceId = { type: "string", minLength: 1, pattern: "^[a-z0-9._:-]+$" };
+  return {
+    ...strictObject({
+      ...Object.fromEntries(ANALYZE_STRING_FIELDS.map((field) => [
+        field, { type: "string", minLength: 1, maxLength: MAX_STRING_LENGTH },
+      ])),
+      confidence_score: { type: "number", minimum: SCAN_OUTPUT_SCORE_RANGE.min, maximum: SCAN_OUTPUT_SCORE_RANGE.max },
+      grounding: strictObject({
+        ...Object.fromEntries(ANALYZE_SCALAR_GROUNDING_FIELDS.map((field) => [field, claim])),
+        ...Object.fromEntries(ANALYZE_LIST_FIELDS.map((field) => [field, { type: "array", items: claim }])),
+      }),
+    }),
+    $defs: {
+      claim: {
+        anyOf: [
+          strictObject({
+            evidenceRefs: { type: "array", items: reference, minItems: 1 },
+            text,
+            groundingMode: { type: "string", enum: ["evidence"] },
+          }),
+          strictObject({
+            inferenceReason: { type: "string", minLength: 1, maxLength: SCAN_INFERENCE_REASON_MAX_LENGTH },
+            text,
+            groundingMode: { type: "string", enum: ["inference"] },
+            evidenceRefs: { type: "array", items: reference, maxItems: 0 },
+          }),
+        ],
+      },
+      reference: {
+        anyOf: [
+          strictObject({ evidenceId }),
+          strictObject({ relevance: { type: "string", enum: SCAN_EVIDENCE_REFERENCE_RELEVANCES }, evidenceId }),
+        ],
+      },
+    },
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -311,19 +366,15 @@ export function validateAnalyzeEvidenceOutput(
     issues.push(issue("grounding", "model_grounding_missing", "Analyze Evidence grounding is required."));
   } else {
     validateKnownKeys(rawGrounding, [...ANALYZE_STRING_FIELDS, "confidence_score"], "grounding", issues);
-    const scalarFields = ["inferred_market", "audience_summary", "evidence_summary", "confidence_score"] as const;
-    const scalarClaims = Object.fromEntries(scalarFields.map((field) => {
+    const scalarClaims = Object.fromEntries(ANALYZE_SCALAR_GROUNDING_FIELDS.map((field) => {
       const claim = requiredGroundedClaim(rawGrounding[field], `grounding.${field}`, allowedEvidenceIds, issues);
       if (claim) groundingClaims.push(claim);
       return [field, claim];
     }));
-    const arrays = {
-      pain_points: requiredGroundingArray(rawGrounding, "pain_points", splitLegacyList(output.pain_points).length, "grounding", allowedEvidenceIds, issues),
-      repeated_patterns: requiredGroundingArray(rawGrounding, "repeated_patterns", splitLegacyList(output.repeated_patterns).length, "grounding", allowedEvidenceIds, issues),
-      workflow_problems: requiredGroundingArray(rawGrounding, "workflow_problems", splitLegacyList(output.workflow_problems).length, "grounding", allowedEvidenceIds, issues),
-      willingness_to_pay_signals: requiredGroundingArray(rawGrounding, "willingness_to_pay_signals", splitLegacyList(output.willingness_to_pay_signals).length, "grounding", allowedEvidenceIds, issues),
-      opportunity_angles: requiredGroundingArray(rawGrounding, "opportunity_angles", splitLegacyList(output.opportunity_angles).length, "grounding", allowedEvidenceIds, issues),
-    };
+    const arrays = Object.fromEntries(ANALYZE_LIST_FIELDS.map((field) => [
+      field,
+      requiredGroundingArray(rawGrounding, field, splitLegacyList(output[field]).length, "grounding", allowedEvidenceIds, issues),
+    ]));
     groundingClaims.push(...Object.values(arrays).flat());
     grounding = Object.freeze({ ...scalarClaims, ...arrays }) as unknown as AnalyzeEvidenceGrounding;
   }

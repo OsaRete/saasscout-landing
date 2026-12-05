@@ -11,7 +11,7 @@ export default function TermsPage() {
         <h1 className="mt-10 text-4xl font-bold">Terms of Use</h1>
 
         <p className="mt-6 text-gray-400">
-          SaaSScout is an early-stage private beta product. The service may
+          SaaSScout is a beta research and validation service. The service may
           change, improve, or become temporarily unavailable as we continue
           building and testing the platform.
         </p>

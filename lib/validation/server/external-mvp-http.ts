@@ -2,6 +2,7 @@ import "server-only";
 import { AuthError, requireUser } from "@/app/api/_utils/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/server-admin";
 import { body } from "./http";
+import { takeValidationWriteSlot } from "./write-budget";
 import { ValidationServerError } from "./contracts";
 import { ExternalMvpService } from "./external-mvp";
 import {
@@ -49,7 +50,9 @@ async function handle(operation: () => Promise<unknown>) {
         status,
         headers: {
           ...VALIDATION_PRIVATE_HEADERS,
-          ...(status === 429 ? { "Retry-After": "60" } : {}),
+          ...(status === 429 ? {
+            "Retry-After": error instanceof ValidationServerError && error.code === "rate_limited" ? "3600" : "60",
+          } : {}),
         },
       },
     );
@@ -64,7 +67,9 @@ export async function externalMvpOwnerHandler(
   if (denied) return denied;
   return handle(async () => {
     const user = await requireUser(request);
-    return new ExternalMvpService(createSupabaseAdminClient()).owner(
+    const db = createSupabaseAdminClient();
+    if (action === "save" || action === "publish") await takeValidationWriteSlot(db, user.id);
+    return new ExternalMvpService(db).owner(
       user.id,
       versionId,
       action,

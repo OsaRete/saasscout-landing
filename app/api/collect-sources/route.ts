@@ -143,8 +143,8 @@ async function searchSerpApi(query: string) {
 
   const data = await response.json();
 
-  if (!response.ok) {
-    throw new Error(data.error || "SerpApi request failed.");
+  if (!response.ok || data.error) {
+    throw new Error("Source search failed.");
   }
 
   return (data.organic_results || []) as SerpApiOrganicResult[];
@@ -242,7 +242,7 @@ export async function POST(req: Request) {
       sources,
     });
   } catch (error) {
-    console.error("Collect sources error:", error);
+    console.error("Source collection failed.");
 
     if (error instanceof AuthError || error instanceof ProviderBudgetError) {
       return NextResponse.json(
@@ -251,16 +251,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const message =
-      error instanceof Error ? error.message : "Could not collect sources.";
-
     return NextResponse.json(
       {
         success: false,
-        error: message,
+        error: "Could not collect sources.",
       },
       {
-        status: 500,
+        status: 502,
       }
     );
   }

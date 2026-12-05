@@ -12,6 +12,8 @@ const root=process.env.BETA_MEMBERSHIP_LOCAL_WORKDIR;
 assert.ok(root && resolve(root)!==process.cwd());
 const manifest=JSON.parse(readFileSync(resolve(root,'connection.json'),'utf8'));
 assert.equal(manifest.API_URL,'http://127.0.0.1:56321');assert.equal(manifest.prepared,'true');
+const phase = manifest.phase;
+assert.ok(phase === 'upgrade' || phase === 'fresh');
 const container='supabase_db_beta-membership-disposable';
 function cmd(args:string[],input?:string) {
  const r=spawnSync('docker',['--host=unix:///var/run/docker.sock',...args],{input,encoding:'utf8',timeout:60000});
@@ -25,18 +27,23 @@ const users=JSON.parse(sql("select json_agg(id) from auth.users where email like
 assert.ok(users.length>=4);
 const owner=sql('select user_id from public.application_user_access where owner_administrator;');
 assert.ok(users.includes(owner));
-const ordinary=users.find(id=>id!==owner)!;
+// Open Beta acceptance leaves other fixture users banned or pending deletion.
+const ordinary=sql(`select id from auth.users where email='open-${phase}-1@example.test';`);
+assert.ok(users.includes(ordinary) && ordinary !== owner);
 const rpc=async(name:string,args:Record<string,unknown>)=>{const r=await client.rpc(name,args);assert.equal(r.error,null);return r.data;};
 const args=(id=ordinary,provider='openrouter',workflow='discovery')=>({p_user_id:id,p_workflow:workflow,p_request_id:randomUUID(),p_provider:provider});
 const reserve=(a:ReturnType<typeof args>,slots=1)=>rpc('application_reserve_provider',{...a,p_slots:slots});
 const count=()=>Number(sql('select count(*) from public.application_provider_reservations;'));
+const monthStart = "date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
+const currentCount=()=>Number(sql(`select count(*) from public.application_provider_reservations where reserved_at >= ${monthStart};`));
+const live=()=>Number(sql('select count(*) from public.application_provider_reservations where dispatched_at is not null and finished_at is null;'));
 const generous=()=>sql('UPDATE public.application_spending_policy SET enabled=true,total_requests=10000,openrouter_requests=10000,serpapi_requests=10000,x_requests=10000,search_requests=10000,user_ai_requests=10000,user_search_requests=10000,max_concurrent=10000,weekly_max_executions=2;');
 const checks:string[]=[];
 const dispatch=(a: ReturnType<typeof args>)=>rpc('application_dispatch_provider',{...a,p_slot:1});
 const finish=(a: ReturnType<typeof args>)=>rpc('application_finish_provider',{...a,p_slot:1});
 const priorMonth="(date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')-interval '1 second'";
 
-if (manifest.phase==='upgrade') {
+if (phase==='upgrade') {
   generous();
   const pending=args(ordinary,'openrouter','scan');
   const unresolved=args(owner,'serpapi','weekly');
@@ -68,28 +75,124 @@ generous();
 const weeklyReservations = (provider: 'openrouter' | 'serpapi') => Number(sql(`
   SELECT count(*) FROM public.application_provider_reservations
   WHERE workflow='weekly' AND provider='${provider}'
-    AND reserved_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+    AND reserved_at >= ${monthStart};
 `));
-assert.equal(await reserve(args(owner, 'openrouter', 'weekly')), false, 'Default public Weekly limit denies reservations');
-sql('UPDATE public.application_beta_release SET open_free_beta=false;');
-assert.equal(await reserve(args(owner, 'openrouter', 'weekly')), true, 'Closed founder acceptance uses the shared budget');
-sql('UPDATE public.application_beta_release SET open_free_beta=true;');
+if (phase === 'upgrade') {
+  assert.equal(await reserve(args(owner, 'openrouter', 'weekly')), false, 'Default public Weekly limit denies reservations');
+  sql('UPDATE public.application_beta_release SET open_free_beta=false;');
+  assert.equal(await reserve(args(owner, 'openrouter', 'weekly')), true, 'Closed founder acceptance uses the shared budget');
+  sql('UPDATE public.application_beta_release SET open_free_beta=true;');
 
-for (const [provider, column] of [
-  ['openrouter', 'weekly_openrouter_requests'],
-  ['serpapi', 'weekly_serpapi_requests'],
-] as const) {
-  const beforeWeekly = weeklyReservations(provider);
-  sql(`UPDATE public.application_spending_policy SET ${column}=${beforeWeekly + 1};`);
-  const attempts = await Promise.all(Array.from({length: 12}, (_, i) =>
-    reserve(args(i % 2 ? owner : ordinary, provider, 'weekly'))
-  ));
-  assert.equal(attempts.filter(Boolean).length, 1, 'Only one owner can reserve the last Weekly unit');
-  assert.equal(weeklyReservations(provider), beforeWeekly + 1);
-  assert.equal(await reserve(args(owner, provider, 'weekly')), false);
-  assert.equal(await reserve(args(ordinary, provider, 'discovery')), true, 'Weekly exhaustion leaves interactive capacity');
+  for (const [provider, column] of [
+    ['openrouter', 'weekly_openrouter_requests'],
+    ['serpapi', 'weekly_serpapi_requests'],
+  ] as const) {
+    const beforeWeekly = weeklyReservations(provider);
+    sql(`UPDATE public.application_spending_policy SET ${column}=${beforeWeekly + 1};`);
+    const attempts = await Promise.all(Array.from({length: 12}, (_, i) =>
+      reserve(args(i % 2 ? owner : ordinary, provider, 'weekly'))
+    ));
+    assert.equal(attempts.filter(Boolean).length, 1, 'Only one owner can reserve the last Weekly unit');
+    assert.equal(weeklyReservations(provider), beforeWeekly + 1);
+    assert.equal(await reserve(args(owner, provider, 'weekly')), false);
+    assert.equal(await reserve(args(ordinary, provider, 'discovery')), true, 'Weekly exhaustion leaves interactive capacity');
+  }
+  checks.push('public Weekly sublimits serialize across owners and preserve founder and interactive capacity');
+} else {
+  const providers = [
+    ['openrouter', 'weekly_openrouter_requests'],
+    ['serpapi', 'weekly_serpapi_requests'],
+  ] as const;
+  const start = { p_now: '2031-01-06T07:05:00Z' };
+  const initialCount = count();
+  sql('UPDATE public.application_spending_policy SET weekly_openrouter_requests=2,weekly_serpapi_requests=2;');
+  for (const open of [true, false]) {
+    sql(`UPDATE public.application_beta_release SET open_free_beta=${open};`);
+    for (const userId of [owner, ordinary]) {
+      const legacy = args(userId, 'openrouter', 'weekly');
+      assert.equal(await reserve(legacy),false,'Legacy founder Weekly cannot reserve in either admission mode');
+      assert.equal(await dispatch(legacy),false,'Legacy founder Weekly cannot dispatch in either admission mode');
+    }
+    assert.equal(count(),initialCount,'Denied legacy attempts wrote no ledger rows');
+  }
+  sql('UPDATE public.application_beta_release SET open_free_beta=true;');
+
+  for (const signature of ['weekly_editorial_claim(timestamptz)', 'weekly_editorial_dispatch(uuid,integer,text,integer)',
+    'weekly_editorial_finish(uuid,text,integer)']) {
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      assert.equal(sql(`select has_function_privilege('${role}','public.${signature}','execute');`),
+        role === 'service_role' ? 't' : 'f', `${role} execution of ${signature}`);
+    }
+  }
+  for (const signature of ['claim_weekly_intelligence_run(uuid,timestamptz,timestamptz,text,timestamptz)',
+    'application_reserve_founder_provider(uuid,text,text,text,integer)',
+    'application_dispatch_founder_provider(uuid,text,text,text,integer)']) {
+    assert.equal(sql(`select has_function_privilege('service_role','public.${signature}','execute');`),'f');
+  }
+  for (const privilege of ['INSERT','UPDATE','DELETE']) {
+    assert.equal(sql(`select has_table_privilege('service_role','public.weekly_editorial_editions','${privilege}');`),'f');
+  }
+
+  sql('UPDATE public.application_spending_policy SET enabled=false;');
+  assert.deepEqual(await rpc('weekly_editorial_claim',start),[]);
+  sql('UPDATE public.application_spending_policy SET enabled=true,weekly_openrouter_requests=0,weekly_serpapi_requests=0;');
+  const editions = await rpc('weekly_editorial_claim',start);
+  assert.equal(editions.length,1);
+  const edition = editions[0];
+  assert.equal(edition.period,'2031-01-06');
+  assert.equal(edition.attempt,1);
+  assert.match(edition.id,/^[0-9a-f-]{36}$/);
+  assert.notEqual(edition.id,owner);
+  const editorialArgs = (provider: 'openrouter' | 'serpapi', slot: number) =>
+    ({ p_edition: edition.id, p_provider: provider, p_slot: slot });
+  const editorialDispatch = (provider: 'openrouter' | 'serpapi', slot: number) =>
+    rpc('weekly_editorial_dispatch',{ ...editorialArgs(provider,slot), p_attempt: edition.attempt });
+
+  assert.equal(await editorialDispatch('openrouter',1),false,'Zero Weekly share denies an otherwise valid claim');
+  assert.equal(await editorialDispatch('serpapi',1),false,'Zero Weekly share denies search too');
+  assert.equal(count(),initialCount);
+  sql('UPDATE public.application_spending_policy SET max_concurrent=1;');
+  for (const [provider,column] of providers) {
+    const beforeWeekly = weeklyReservations(provider);
+    sql(`UPDATE public.application_spending_policy SET ${column}=${beforeWeekly + 1};`);
+    assert.equal(await rpc('weekly_editorial_dispatch',{ ...editorialArgs(provider,1),
+      p_edition: owner, p_attempt: edition.attempt }),false,'A founder ID is not an editorial claim');
+    const slots = [1,2];
+    const results = await Promise.all(slots.map(slot=>editorialDispatch(provider,slot)));
+    assert.equal(results.filter(Boolean).length,1,'Concurrent slots cannot both take the last Weekly unit');
+    const winningSlot = slots[results.indexOf(true)];
+    const unusedSlot = slots[results.indexOf(false)];
+    assert.equal(weeklyReservations(provider),beforeWeekly + 1);
+    assert.equal(sql(`select count(*) from public.application_provider_reservations
+      where weekly_edition_id='${edition.id}' and user_id is null and workflow='weekly'
+        and provider='${provider}' and slot=${winningSlot} and dispatched_at is not null and finished_at is null;`),'1');
+    const interactive = provider === 'serpapi' ? args(ordinary,provider,'discovery') : args(owner,provider,'scan');
+    assert.equal(await reserve(interactive),true,'Weekly exhaustion leaves interactive budget available');
+    assert.equal(await dispatch(interactive),false,'The edition occupies the shared live slot');
+    assert.equal(await rpc('weekly_editorial_finish',editorialArgs(provider,winningSlot)),true);
+    assert.equal(await dispatch(interactive),true,'Editorial settlement releases shared live capacity');
+    assert.equal(await finish(interactive),true);
+    assert.equal(await editorialDispatch(provider,unusedSlot),false,'Settlement does not refund the monthly Weekly unit');
+    sql(`UPDATE public.application_spending_policy SET ${column}=${beforeWeekly + 2},enabled=false;`);
+    const beforeDenial = count();
+    assert.equal(await editorialDispatch(provider,unusedSlot),false,'Kill switch denies dispatch from an existing edition');
+    sql(`UPDATE public.application_spending_policy SET enabled=true,total_requests=${currentCount()};`);
+    assert.equal(await editorialDispatch(provider,unusedSlot),false,'Edition cannot exceed the shared monthly budget');
+    assert.equal(count(),beforeDenial,'Denied editorial attempts wrote no ledger rows');
+    sql('UPDATE public.application_spending_policy SET total_requests=10000;');
+    assert.equal(await editorialDispatch(provider,winningSlot),false,'An already charged slot cannot dispatch twice');
+    assert.equal(await editorialDispatch(provider,unusedSlot),true);
+    assert.equal(await rpc('weekly_editorial_finish',editorialArgs(provider,unusedSlot)),true);
+  }
+  assert.equal(live(),0);
+  assert.deepEqual(await rpc('weekly_editorial_claim',{ p_now: '2031-01-13T07:05:00Z' }),[],
+    'A live edition prevents a second system claim');
+  assert.equal(await rpc('weekly_editorial_complete',{
+    p_edition: edition.id, p_attempt: edition.attempt, p_content: null, p_failure: 'budget',
+  }),true);
+  sql('UPDATE public.application_spending_policy SET max_concurrent=10000;');
+  checks.push('edition-owned Weekly budgets and settlement share capacity with Scan and Discovery, while legacy founder access stays denied');
 }
-checks.push('public Weekly sublimits serialize across owners and preserve founder and interactive capacity');
 sql('UPDATE public.application_spending_policy SET weekly_openrouter_requests=10000,weekly_serpapi_requests=10000;');
 
 sql('UPDATE public.application_spending_policy SET enabled=false;');
@@ -107,9 +210,9 @@ assert.equal(await reserve(args(ordinary, 'serpapi')), true, 'Candidate policy a
 checks.push('candidate request policy admits OpenRouter and SerpAPI reservations while denying X');
 generous();
 const before=count();
-const currentCount=()=>Number(sql("select count(*) from public.application_provider_reservations where reserved_at >= date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';"));
 sql(`UPDATE public.application_spending_policy SET total_requests=${currentCount()+1};`);
-const last=await Promise.all(Array.from({length:12},(_,i)=>reserve(args(i%2?owner:ordinary,i%3?'openrouter':'serpapi',i%2?'weekly':'discovery'))));
+const competingWorkflow = phase === 'upgrade' ? 'weekly' : 'scan';
+const last=await Promise.all(Array.from({length:12},(_,i)=>reserve(args(i%2?owner:ordinary,i%3?'openrouter':'serpapi',i%2?competingWorkflow:'discovery'))));
 assert.equal(last.filter(Boolean).length,1);assert.equal(count(),before+1);
 assert.equal(await reserve(args(owner)),false);checks.push('cross-user/workflow/provider last-unit race; owner has no global exemption');
 generous();
@@ -132,10 +235,9 @@ sql(`UPDATE public.application_provider_reservations SET reserved_at=(date_trunc
 assert.equal(await reserve(old),false,'Old identity cannot reserve again in a new month');
 assert.equal(await rpc('application_dispatch_provider',{...old,p_slot:1}),false,'Old reservations cannot finance next-month dispatch');
 checks.push('lowered policy and UTC rollover cannot revive old reserved dispatch');
-const live=()=>Number(sql('select count(*) from public.application_provider_reservations where dispatched_at is not null and finished_at is null;'));
 const active=live();
 sql(`UPDATE public.application_spending_policy SET max_concurrent=${active+1};`);
-const candidates=[args(ordinary,'openrouter','discovery'),args(owner,'serpapi','weekly')];
+const candidates=[args(ordinary,'openrouter','discovery'),args(owner,'serpapi',competingWorkflow)];
 for (const candidate of candidates) assert.equal(await reserve(candidate),true);
 const claims=await Promise.all(candidates.map(dispatch));
 assert.equal(claims.filter(Boolean).length,1,'Exactly one claim takes the final live slot');
@@ -209,20 +311,22 @@ assert.equal(currentCount(),monthlyBeforeScan+2,'Both unused Scan units remain c
 assert.equal((await rpc('accept_scan_request_v2',scanArgs))[0].scan_id,admitted.scan_id);
 generous();
 checks.push('Scan atomic two-slot reservation, no quota/pending row on denial, duplicate reuse');
-// Weekly retry exhaustion is cumulative per durable period; failed/stale reclaims each increment.
-const weekly={p_user_id:owner,p_period_start:'2026-11-09T00:00:00Z',p_period_end:'2026-11-16T00:00:00Z',p_timezone:'UTC',p_stale_before:'2026-11-01T00:00:00Z'};
-const first=(await rpc('claim_weekly_intelligence_run',weekly))[0];assert.equal(first.claim_status,'claimed');
-assert.equal(first.run.spending_execution_attempts,1);
-assert.equal((await rpc('claim_weekly_intelligence_run',weekly))[0].claim_status,'processing');
-sql(`update public.weekly_intelligence_runs set status='failed' where id='${first.run.id}';`);
-const retries=await Promise.all(Array.from({length:8},()=>rpc('claim_weekly_intelligence_run',weekly)));
-assert.equal(retries.filter(r=>r[0].claim_status==='reclaimed').length,1);
-assert.ok(retries.every(r=>r[0].run.spending_execution_attempts===2));
-sql(`update public.weekly_intelligence_runs set updated_at='2026-10-01' where id='${first.run.id}';`);
-assert.ok((await client.rpc('claim_weekly_intelligence_run',weekly)).error);
-sql(`update public.weekly_intelligence_runs set status='completed' where id='${first.run.id}'; UPDATE public.application_spending_policy SET enabled=false;`);
-assert.equal((await rpc('claim_weekly_intelligence_run',weekly))[0].claim_status,'completed');
-checks.push('Weekly failed/stale cumulative ceiling, concurrent reclaim, processing and completed reuse with budgets disabled');
+if (phase === 'upgrade') {
+  // Legacy Weekly retry exhaustion is cumulative per durable period.
+  const weekly={p_user_id:owner,p_period_start:'2026-11-09T00:00:00Z',p_period_end:'2026-11-16T00:00:00Z',p_timezone:'UTC',p_stale_before:'2026-11-01T00:00:00Z'};
+  const first=(await rpc('claim_weekly_intelligence_run',weekly))[0];assert.equal(first.claim_status,'claimed');
+  assert.equal(first.run.spending_execution_attempts,1);
+  assert.equal((await rpc('claim_weekly_intelligence_run',weekly))[0].claim_status,'processing');
+  sql(`update public.weekly_intelligence_runs set status='failed' where id='${first.run.id}';`);
+  const retries=await Promise.all(Array.from({length:8},()=>rpc('claim_weekly_intelligence_run',weekly)));
+  assert.equal(retries.filter(r=>r[0].claim_status==='reclaimed').length,1);
+  assert.ok(retries.every(r=>r[0].run.spending_execution_attempts===2));
+  sql(`update public.weekly_intelligence_runs set updated_at='2026-10-01' where id='${first.run.id}';`);
+  assert.ok((await client.rpc('claim_weekly_intelligence_run',weekly)).error);
+  sql(`update public.weekly_intelligence_runs set status='completed' where id='${first.run.id}'; UPDATE public.application_spending_policy SET enabled=false;`);
+  assert.equal((await rpc('claim_weekly_intelligence_run',weekly))[0].claim_status,'completed');
+  checks.push('Weekly failed/stale cumulative ceiling, concurrent reclaim, processing and completed reuse with budgets disabled');
+}
 assert.equal(sql("select has_function_privilege('authenticated','public.application_reserve_provider(uuid,text,text,text,integer)','execute');"),'f');
 assert.equal(sql("select has_function_privilege('authenticated','public.application_dispatch_provider(uuid,text,text,text,integer)','execute');"),'f');
 assert.equal(sql("select has_function_privilege('anon','public.application_dispatch_provider(uuid,text,text,text,integer)','execute');"),'f');

@@ -61,7 +61,7 @@ test("pasted evidence is accepted, normalized, bounded, hashed, and deterministi
 test("multiple sources receive separate deterministic granular IDs and classifications", async () => {
   const result = await ingestScanEvidence({
     pastedEvidence: "Pasted private customer interview evidence.",
-    files: [txt("secret-name.txt", "Uploaded TXT evidence with enough useful text."), txt("duplicate.txt", "Uploaded TXT evidence with enough useful text.")],
+    files: [txt("secret-name.txt", "Uploaded TXT evidence with enough useful text."), txt("other-source.txt", "Another operator described a distinct invoice reconciliation workflow.")],
     externalSnippets: [{ title: "Public", content: "Public external snippet with enough useful text." }],
     discoverContext: [{ title: "Discover", content: "Discover-derived context with enough useful text." }],
     derivedAnalysis: "Model-derived prior analysis with enough useful text.",

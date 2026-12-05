@@ -10,7 +10,6 @@ import {
   classifyScanManualFile,
   hasUsefulManualEvidence,
   normalizeScanManualIntent,
-  normalizeScanManualLegacyContext,
 } from "@/lib/scan/manual-contract";
 
 const MAX_FILE_SIZE_MB = 5;
@@ -52,6 +51,19 @@ type UserCapabilities = {
   scansThisMonth?: number;
 };
 
+type LinkedScanContext = {
+  id: string;
+  key: string;
+  title: string;
+  externalSourceCount: number;
+  editionId?: string;
+  synthetic?: boolean;
+  discovery?: { audience?: string; problem?: string; solutionHypotheses?: string };
+  weekly?: { segment: string; problem: string; researchObjective: string };
+};
+
+type ScanFieldEdit = { contextKey: string | null; value: string };
+
 function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
@@ -65,19 +77,42 @@ function ScanPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const discoveryIdParam = searchParams.get("discoveryId");
-  const problemIdParam = searchParams.get("problemId");
-  const problemTitleParam = searchParams.get("problemTitle");
-  
+  const discoveryProblemId = searchParams.get("discoveryProblemId");
+  const weeklyOpportunity = searchParams.get("weeklyOpportunity");
+  const hasDiscoveryLink = searchParams.has("discoveryProblemId");
+  const hasWeeklyLink = searchParams.has("weeklyOpportunity");
+  const linkedContextId = hasWeeklyLink ? weeklyOpportunity : discoveryProblemId;
+  const invalidContextLink = (hasDiscoveryLink && hasWeeklyLink) ||
+    searchParams.getAll("discoveryProblemId").length > 1 || searchParams.getAll("weeklyOpportunity").length > 1;
+  const contextKey = linkedContextId && !invalidContextLink
+    ? `${hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId"}:${linkedContextId}`
+    : null;
+  const contextType = hasWeeklyLink ? "Weekly opportunity" : "Discovery result";
+  const hasContextLink = hasWeeklyLink || hasDiscoveryLink;
+  const legacyLink = !hasContextLink &&
+    ["evidence", "problemId", "problemTitle", "discoveryId"].some((name) => searchParams.has(name));
+  const [linkedContext, setLinkedContext] = useState<LinkedScanContext | null>(null);
+  const [unavailableContextKey, setUnavailableContextKey] = useState<string | null>(null);
+  const [processingScanId, setProcessingScanId] = useState<string | null>(null);
+  const researchContext = linkedContext?.key === contextKey ? linkedContext : null;
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [capabilities, setCapabilities] = useState<UserCapabilities | null>(null);
 
-  const [market, setMarket] = useState("");
-  const [audience, setAudience] = useState("");
-  const [region, setRegion] = useState("");
+  const [marketEdit, setMarketEdit] = useState<ScanFieldEdit>();
+  const [audienceEdit, setAudienceEdit] = useState<ScanFieldEdit>();
+  const [regionEdit, setRegionEdit] = useState<ScanFieldEdit>();
+  const weeklyContext = researchContext?.weekly;
+  const discoveryContext = researchContext?.discovery;
+  const market = marketEdit?.contextKey === contextKey
+    ? marketEdit.value
+    : researchContext?.title.trim().slice(0, 120) ?? "";
+  const audience = audienceEdit?.contextKey === contextKey
+    ? audienceEdit.value
+    : weeklyContext?.segment ?? discoveryContext?.audience ?? "";
+  const region = regionEdit?.contextKey === contextKey ? regionEdit.value : "";
   const [evidence, setEvidence] = useState("");
   const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
 
@@ -136,21 +171,35 @@ if (profileData) {
   }, [router]);
 
   useEffect(() => {
-    const marketParam = searchParams.get("market");
-    const evidenceParam = searchParams.get("evidence");
-  
-    const timer = setTimeout(() => {
-      if (marketParam) {
-        setMarket(marketParam);
+    if (!userId || !linkedContextId || !contextKey) return;
+    const controller = new AbortController();
+    const reference = linkedContextId;
+
+    async function loadContext() {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (controller.signal.aborted) return;
+        if (!session) throw new Error("Research context unavailable");
+        const response = await fetch(`/api/scan/workflow?${new URLSearchParams({ [hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId"]: reference })}`, {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Research context unavailable");
+        const body = await response.json();
+        if (!controller.signal.aborted) {
+          setLinkedContext({ ...body, id: reference, key: contextKey });
+          setUnavailableContextKey(null);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setLinkedContext(null);
+          setUnavailableContextKey(contextKey);
+        }
       }
-  
-      if (evidenceParam) {
-        setEvidence(evidenceParam);
-      }
-    }, 0);
-  
-    return () => clearTimeout(timer);
-  }, [searchParams]);
+    }
+    void loadContext();
+    return () => controller.abort();
+  }, [contextKey, hasWeeklyLink, linkedContextId, userId]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -214,12 +263,6 @@ if (profileData) {
     cleanAudience: string;
     cleanRegion: string;
   }) {
-    const legacyContext = normalizeScanManualLegacyContext({
-      sourceProblemTitle: problemTitleParam || undefined,
-      sourceProblemId: problemIdParam || undefined,
-      sourceDiscoveryId: discoveryIdParam || undefined,
-    });
-
     const intent = normalizeScanManualIntent({
       market: cleanMarket,
       audience: cleanAudience,
@@ -228,7 +271,7 @@ if (profileData) {
 
     const formData = new FormData();
     formData.append("intent", JSON.stringify(intent));
-    if (legacyContext) formData.append("legacyContext", JSON.stringify(legacyContext));
+    if (researchContext) formData.append(hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId", researchContext.id);
 
     if (evidence.trim()) {
       formData.append("pastedEvidence", evidence.trim());
@@ -248,57 +291,32 @@ if (profileData) {
 
     const result = await response.json().catch(() => null);
 
-    if (!response.ok) {
+    if (response.status === 202 && result?.error?.code === "scan_already_processing" && typeof result.scanId === "string") {
+      return { state: "processing" as const, scanId: result.scanId };
+    }
+    if (!response.ok || result?.success !== true || typeof result.scanId !== "string") {
       const safeCode = typeof result?.error?.code === "string" ? result.error.code : "scan_workflow_failed";
       const safeStage = typeof result?.error?.stage === "string" ? result.error.stage : "unknown";
       console.warn("Scan workflow failed", { code: safeCode, stage: safeStage, status: response.status });
       throw new ScanSubmissionError(safeCode === "scan_workflow_solution_grounding_failed" ? SOLUTION_GROUNDING_FAILURE_MESSAGE : (typeof result?.error?.message === "string" ? result.error.message : SAFE_SCAN_FAILURE_MESSAGE));
     }
 
-    return result as { success: true; scanId: string };
-  }
-
-  async function recordDiscoveryConversion({
-    accessToken,
-    cleanMarket,
-  }: {
-    accessToken: string;
-    cleanMarket: string;
-  }) {
-    if (!discoveryIdParam || !problemIdParam) return;
-
-    const response = await fetch("/api/problem-intelligence/conversion", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        discoveryId: discoveryIdParam,
-        problemId: problemIdParam,
-        problemTitle: problemTitleParam || cleanMarket,
-      }),
-    });
-
-    if (!response.ok) {
-      const result = await response.json().catch(() => null);
-      console.error("Problem intelligence conversion update error:", result);
-    }
+    return { state: "completed" as const, scanId: result.scanId as string };
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!userId) return;
+    if (!userId || researchContext?.synthetic || (hasContextLink && !researchContext)) return;
 
-    if (!hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
-      // Contract equivalent: !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS
+    if (!researchContext?.externalSourceCount && !hasUsefulManualEvidence({ pastedEvidence: evidence, file: evidenceFile })) {
       setMessage("Evidence is required. Paste at least 20 useful characters or upload a supported TXT, PDF, or DOCX file before running a Scan.");
       return;
     }
 
     setLoading(true);
     setLoadingStep("checking");
+    setProcessingScanId(null);
     setMessage("");
 
     try {
@@ -319,11 +337,15 @@ if (profileData) {
       const cleanRegion = region.trim();
 
       setLoadingStep("generating");
-      await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion });
+      const result = await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion });
+      if (result.state === "processing") {
+        setProcessingScanId(result.scanId);
+        setLoading(false);
+        setLoadingStep("idle");
+        return;
+      }
       setLoadingStep("completed");
-      await recordDiscoveryConversion({ accessToken, cleanMarket });
-
-      router.push("/results");
+      router.push(`/results?scanId=${result.scanId}`);
     } catch (error) {
       console.error("Scan submission failed", { code: "scan_submission_failed" });
       setMessage(error instanceof ScanSubmissionError ? error.message : SAFE_SCAN_FAILURE_MESSAGE);
@@ -395,33 +417,78 @@ if (profileData) {
           </div>
 
           <form onSubmit={handleSubmit} className="mt-10 grid gap-6">
+            {researchContext && (
+              <div className="rounded-xl border border-violet-500/30 p-4 text-sm text-violet-200">
+                <p className="font-semibold">Deep Scan for {researchContext.title}</p>
+                {weeklyContext && (
+                  <div className="my-2 space-y-1">
+                    <p>Weekly Intelligence filled in Market / Niche and Target audience. You can edit both fields. Scan has not run.</p>
+                    <p><span className="font-medium">Editorial problem hypothesis</span> — {weeklyContext.problem}</p>
+                    <p><span className="font-medium">Suggested research objective</span> — {weeklyContext.researchObjective}</p>
+                  </div>
+                )}
+                {researchContext.synthetic ? (
+                  <p className="mt-1">Synthetic local acceptance edition. Review these fictional excerpts in Weekly Intelligence.</p>
+                ) : hasWeeklyLink && <p className="mt-1">Scan evidence comes from the published source excerpts.</p>}
+                {discoveryContext && (
+                  <div className="my-2 space-y-1">
+                    <p>Review the imported fields before starting your Scan.</p>
+                    {discoveryContext.problem && <p><span className="font-medium">Discovery interpretation</span> · {discoveryContext.problem}</p>}
+                    {discoveryContext.solutionHypotheses && <p><span className="font-medium">Solution hypotheses</span> · {discoveryContext.solutionHypotheses}</p>}
+                    <Link className="underline" href={`/discover?problemId=${encodeURIComponent(researchContext.id)}`}>Review original Discovery sources</Link>
+                  </div>
+                )}
+                {researchContext.editionId && (
+                  <Link className="underline" href={`/weekly?editionId=${researchContext.editionId}#weekly-evidence`}>Review Weekly source excerpts</Link>
+                )}
+                {researchContext.synthetic ? <p>Scan execution is disabled for this synthetic edition.</p> : <p>{researchContext.externalSourceCount
+                  ? hasWeeklyLink
+                    ? `This Scan can use ${researchContext.externalSourceCount} groups of original Weekly excerpts. A group may have several source links. Independence across groups may be uncertain.`
+                    : `This Scan can use excerpts from ${researchContext.externalSourceCount} source groups. Add your own research if available.`
+                  : hasWeeklyLink
+                    ? "No Weekly excerpts meet Scan’s evidence requirements. Add original research to run the Scan."
+                    : "Source provenance is unavailable for this result. Add original research to run the Scan."}</p>}
+              </div>
+            )}
+            {hasContextLink && !researchContext && (
+              <p role="status" className="text-sm text-gray-300">
+                {!contextKey || unavailableContextKey === contextKey
+                  ? <>This {contextType} is unavailable. <Link className="underline" href="/scan">Start a new Scan</Link></>
+                  : `Loading ${contextType} context…`}
+              </p>
+            )}
+            {legacyLink && (
+              <p className="text-sm text-gray-300">This older link can open the Scan form. Add original evidence to begin.</p>
+            )}
             <div>
-              <label className="mb-2 block text-sm text-gray-300">
+              <label htmlFor="scan-market" className="mb-2 block text-sm text-gray-300">
                 Market / Niche
               </label>
 
               <input
+                id="scan-market"
                 type="text"
                 maxLength={120}
                 placeholder="Context: Freelance designers, fitness coaches, book authors..."
                 value={market}
-                onChange={(e) => setMarket(e.target.value)}
+                onChange={(e) => setMarketEdit({ contextKey, value: e.target.value })}
                 className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
               />
             </div>
 
             <div className="grid gap-5 md:grid-cols-2">
               <div>
-                <label className="mb-2 block text-sm text-gray-300">
+                <label htmlFor="scan-audience" className="mb-2 block text-sm text-gray-300">
                   Target audience
                 </label>
 
                 <input
+                  id="scan-audience"
                   type="text"
                   maxLength={120}
                   placeholder="Solo founders, agencies, coaches..."
                   value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
+                  onChange={(e) => setAudienceEdit({ contextKey, value: e.target.value })}
                   className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
                 />
               </div>
@@ -436,7 +503,7 @@ if (profileData) {
                   maxLength={80}
                   placeholder="Global, US, Brazil, LatAm..."
                   value={region}
-                  onChange={(e) => setRegion(e.target.value)}
+                  onChange={(e) => setRegionEdit({ contextKey, value: e.target.value })}
                   className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
                 />
               </div>
@@ -444,7 +511,7 @@ if (profileData) {
 
             <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-5">
               <p className="text-sm font-semibold text-white">
-                Option 1: Paste evidence (required unless uploading a file)
+                Paste research evidence
               </p>
 
               <p className="mt-2 text-sm text-gray-500">
@@ -473,7 +540,7 @@ if (profileData) {
 
             <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.03] p-5">
               <p className="text-sm font-semibold text-white">
-                Option 2: Upload evidence file (required unless pasting evidence)
+                Upload an evidence file
               </p>
 
               <p className="mt-2 text-sm text-gray-500">
@@ -537,11 +604,17 @@ if (profileData) {
 
             <button
               type="submit"
-              disabled={loading || (!evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
+              disabled={loading || researchContext?.synthetic || (hasContextLink && !researchContext) || (!researchContext?.externalSourceCount && !evidenceFile && evidence.trim().length < MIN_USEFUL_EVIDENCE_CHARACTERS)}
               className="mt-4 rounded-2xl bg-violet-600 px-6 py-4 font-semibold text-white shadow-lg shadow-violet-600/30 transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {getButtonText()}
             </button>
+
+            {processingScanId && (
+              <p role="status" className="rounded-xl border border-violet-500/30 px-4 py-3 text-sm text-violet-200">
+                This Scan is already in progress. <Link className="underline" href={`/results?scanId=${processingScanId}`}>View Scan status</Link>
+              </p>
+            )}
 
             {message && (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-200">

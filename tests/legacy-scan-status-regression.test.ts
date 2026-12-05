@@ -17,10 +17,10 @@ test("legacy scan migration adds a duplicate-safe owner-scoped authenticated UPD
 });
 
 test("legacy scan completed status transition is server-owned before redirect", () => {
-  assert.match(orchestration, /await persistLegacyResults\(client, userId, acceptance\.scanId, workflow, input\.legacyContext\)/);
+  assert.match(orchestration, /await persistLegacyResults\(client, userId, acceptance\.scanId, workflow, input\.legacyContext, discoveryContext, weeklyContext, input\.weeklyOpportunity\)/);
   assert.match(orchestration, /await finishLegacyScan\(client, acceptance\.scanId, userId, "completed"\)/);
   assert.match(scanPage, /await runServerScanWorkflow/);
-  assert.match(scanPage, /router\.push\("\/results"\)/);
+  assert.match(scanPage, /router\.push\(`\/results\?scanId=\$\{result\.scanId\}`\)/);
   assert.doesNotMatch(scanPage, /const completedTransitioned/);
 });
 

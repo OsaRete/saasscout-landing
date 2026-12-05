@@ -39,7 +39,7 @@ test("same session: restricted, active, then suspended; children mount only afte
     return route.fulfill({ json: null });
   });
   await page.goto(`${base}/founder-profile`);
-  await expect(page.getByText(/Verify your email to continue/)).toBeVisible();
+  await expect(page.getByText(/Workspace access is unavailable for this account/)).toBeVisible();
   expect(reads).toBe(0);
   admitted = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -55,7 +55,7 @@ test("same session: restricted, active, then suspended; children mount only afte
   expect(reads).toBe(previousReads);
   admitted = false;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByText(/Verify your email to continue/)).toBeVisible();
+  await expect(page.getByText(/Workspace access is unavailable for this account/)).toBeVisible();
   expect(reads).toBe(previousReads);
   expect(writes).toBe(0);
 });
