@@ -176,10 +176,15 @@ try {
     });
     const page = await context.newPage();
     await page.goto(app + "/login");
-    await page.getByPlaceholder("Email address").fill(person.email);
-    await page.getByPlaceholder("Password", { exact: true }).fill(person.password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.waitForURL(app + "/dashboard");
+    try {
+      await page.getByPlaceholder("Email address").fill(person.email);
+      await page.getByPlaceholder("Password", { exact: true }).fill(person.password);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.waitForURL(app + "/dashboard");
+    } catch {
+      await context.close().catch(() => {});
+      throw new Error("The disposable Weekly reader could not sign in.");
+    }
     await page.goto(app + "/weekly");
     return page;
   }

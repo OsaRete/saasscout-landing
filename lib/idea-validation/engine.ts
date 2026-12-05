@@ -11,6 +11,7 @@ export type PublicIdeaValidationResult = Readonly<{
   evidenceSummary: string;
   supportingSignals: IdeaValidationSignal[];
   contradictorySignals: IdeaValidationSignal[];
+  mixedPriorEvidenceCount?: number;
   explanation: string;
   freshness: Readonly<{ latestEvidenceAt: string | null; ageDays: number | null; level: "none" | "fresh" | "recent" | "aging" | "stale" }>;
   recommendation: IdeaValidationRecommendation;
@@ -52,6 +53,7 @@ export function stripIdeaValidationDiagnostics(result: IdeaValidationResult): Pu
     evidenceSummary: result.evidenceSummary,
     supportingSignals: result.supportingSignals,
     contradictorySignals: result.contradictorySignals,
+    ...(result.mixedPriorEvidenceCount ? { mixedPriorEvidenceCount: result.mixedPriorEvidenceCount } : {}),
     explanation: result.explanation,
     freshness: result.freshness,
     recommendation: result.recommendation,
@@ -79,6 +81,7 @@ export function validateIdeaAgainstDataMoatContext(input: ValidateIdeaAgainstDat
   const unsupportedEvidence: InternalIdeaValidationDiagnostics["unsupportedEvidence"] = [];
   const supportingSignals: IdeaValidationSignal[] = [];
   const contradictorySignals: IdeaValidationSignal[] = [];
+  let mixedPriorEvidenceCount = 0;
 
   for (const item of context.items) {
     if (item.ownerId !== input.userId) { skippedEvidence.push({ id: item.id, source: item.source, reason: "owner_mismatch" }); continue; }
@@ -86,6 +89,7 @@ export function validateIdeaAgainstDataMoatContext(input: ValidateIdeaAgainstDat
     const overlap = overlaps(item, tokens);
     const explicitLink = item.metadata.opportunityId === input.idea.title || item.metadata.problemId === input.idea.title;
     if (overlap === 0 && !explicitLink) { skippedEvidence.push({ id: item.id, source: item.source, reason: "not_related_to_idea" }); continue; }
+    if (item.metadata.mixedPriorEvidence === true) { mixedPriorEvidenceCount += 1; continue; }
     const strength = Math.min(10, sourceWeight(item.source) * 0.55 + Math.min(4, overlap) + (Number(item.metadata.score || 0) > 0 ? Math.min(2, Number(item.metadata.score) / 50) : 0));
     if (isContradictory(item)) contradictorySignals.push(signalFrom(item, "contradictory", strength, "Related evidence contains rejection, invalidation, or low-demand language."));
     else supportingSignals.push(signalFrom(item, "supporting", strength, "Related user-owned evidence supports the idea."));
@@ -108,7 +112,7 @@ export function validateIdeaAgainstDataMoatContext(input: ValidateIdeaAgainstDat
   const evidenceSummary = related.length === 0 ? "No related user-owned evidence was found through the Data Moat Aggregation Layer." : `${supportingSignals.length} supporting and ${contradictorySignals.length} contradictory related signals across ${sources.size} source types and ${windows.size} time windows.`;
   const explanation = related.length === 0 ? "The validation engine is read-only and cannot validate an idea without normalized evidence." : `Confidence is deterministic: support, source diversity, recurrence, freshness, and signal strength raise confidence; contradictory evidence lowers it.`;
   const diagnostics = Object.freeze({ evidenceCounts: context.evidenceCounts as Record<DataMoatSource, number>, validationDurationMs: Math.max(0, (input.now?.() ?? Date.now()) - startedAt), confidenceInputs: Object.freeze({ independentMentions: related.length, sourceDiversity: sources.size, recurrenceWindows: windows.size, supportingCount: supportingSignals.length, contradictoryCount: contradictorySignals.length, freshnessScore: fresh, signalStrength: clamp(supportingStrength - contradictoryStrength, 100), rawConfidence: clamp(rawConfidence) }), skippedEvidence, unsupportedEvidence, aggregationDiagnostics: context.aggregationDiagnostics });
-  return Object.freeze({ status, confidence, evidenceSummary, supportingSignals: supportingSignals.slice(0, 10), contradictorySignals: contradictorySignals.slice(0, 10), explanation, freshness: Object.freeze({ latestEvidenceAt, ageDays, level: freshnessLevel(ageDays) }), recommendation, diagnostics });
+  return Object.freeze({ status, confidence, evidenceSummary, supportingSignals: supportingSignals.slice(0, 10), contradictorySignals: contradictorySignals.slice(0, 10), ...(mixedPriorEvidenceCount ? { mixedPriorEvidenceCount } : {}), explanation, freshness: Object.freeze({ latestEvidenceAt, ageDays, level: freshnessLevel(ageDays) }), recommendation, diagnostics });
 }
 
 export function validateIdeaFromAggregation(input: ValidateIdeaInput): IdeaValidationResult {

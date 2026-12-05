@@ -83,6 +83,13 @@ export function verifyScanIntelligenceArtifactIntegrity(a: ScanIntelligenceArtif
 function hasKnownScanPromptVersions(provenance: Record<string, unknown>) {
   return (provenance.problemPromptVersion === "scan-analyze-evidence@1" &&
     provenance.solutionPromptVersion === SOLUTION_INTELLIGENCE_VERSION) ||
+    (provenance.problemPromptVersion === "scan-analyze-evidence@3" &&
+      provenance.solutionPromptVersion === "scan-solution-prompt@3") ||
+    (provenance.problemPromptVersion === "scan-analyze-evidence@4" &&
+      (provenance.solutionPromptVersion === "scan-solution-prompt@4" ||
+        provenance.solutionPromptVersion === "scan-solution-prompt@5")) ||
+    (provenance.problemPromptVersion === "scan-analyze-evidence@5" &&
+      provenance.solutionPromptVersion === "scan-solution-prompt@5") ||
     (provenance.problemPromptVersion === PROBLEM_INTELLIGENCE_PROMPT_VERSION &&
       provenance.solutionPromptVersion === SOLUTION_INTELLIGENCE_PROMPT_VERSION);
 }

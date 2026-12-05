@@ -65,6 +65,10 @@ for (const mobile of [false, true]) {
       const run = page.getByRole("button", { name: "Find Opportunities" });
       await page.goto(scan);
       await expect(page.getByText(/2 groups of original Weekly excerpts.*Independence across groups may be uncertain/)).toBeVisible();
+      await expect(page.getByLabel("Market / Niche", { exact: true })).toHaveValue("Invoice reconciliation");
+      await expect(page.getByLabel("Target audience", { exact: true })).toHaveValue("Invoice reconciliation teams");
+      await expect(page.getByPlaceholder("Global, US, Brazil, LatAm...")).toHaveValue("");
+      await expect(page.locator("textarea")).toHaveValue("");
       await expect(page.getByRole("link", { name: "Review Weekly source excerpts" })).toHaveAttribute("href", /#weekly-evidence$/);
       expect(fixture.counters).toEqual({ accepted: 0, claim: 0, reserve: 0, dispatch: 0, finish: 0, models: 0, events: 0 });
       await run.click();

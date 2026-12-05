@@ -81,7 +81,9 @@ function Edition({ edition }: { edition: PublishedEdition }) {
         <ol className="mt-4 list-decimal space-y-4 pl-5">
           {content.sources.map((source) => <li id={`weekly-source-${source.id}`} key={source.id} className="scroll-mt-6 break-words">
             <a className="text-cyan-300 underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-            <p className="mt-1 text-sm text-slate-300">{source.origin} · Indexed excerpt · Published {source.publishedAt || "date unknown"} · Collected {researchDate.format(new Date(source.collectedAt))}</p>
+            <p className="mt-1 text-sm text-slate-300">{source.origin} · {source.document?.location ?? "Indexed excerpt"} · Published {source.publishedAt || "date unknown"} · Collected {researchDate.format(new Date(source.collectedAt))}</p>
+            {source.document && source.document.url !== source.url &&
+              <a className="text-sm text-cyan-300 underline" href={source.document.url} target="_blank" rel="noreferrer">Open source document</a>}
             <blockquote className="mt-1 text-slate-300">“{source.excerpt}”</blockquote>
           </li>)}
         </ol>

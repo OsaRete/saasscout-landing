@@ -14,7 +14,7 @@ export class DiscoveryContextUnavailable extends Error {
 export async function loadScanDiscoveryContext(client: Pick<SupabaseClient, "from">, ownerId: string, problemId: string) {
   if (!DISCOVERY_PROBLEM_ID.test(problemId)) throw new DiscoveryContextUnavailable();
   const { data, error } = await client.from("discovered_problems")
-    .select("*, opportunity_discoveries!inner(user_id, status)")
+    .select("id, discovery_id, problem_title, problem_summary, affected_niches, suggested_solutions, research_provenance, opportunity_discoveries!inner(user_id, status)")
     .eq("id", problemId)
     .eq("user_id", ownerId)
     .eq("opportunity_discoveries.user_id", ownerId)
@@ -36,6 +36,11 @@ export async function loadScanDiscoveryContext(client: Pick<SupabaseClient, "fro
     sourceProblemId: data.id as string,
     sourceDiscoveryId: data.discovery_id as string,
     sourceProblemTitle: data.problem_title as string,
+    preview: {
+      audience: data.affected_niches,
+      problem: data.problem_summary,
+      solutionHypotheses: data.suggested_solutions,
+    },
     content: JSON.stringify({
       problem: data.problem_title,
       interpretation: data.problem_summary,

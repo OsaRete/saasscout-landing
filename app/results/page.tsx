@@ -11,6 +11,7 @@ import type { ScanGroundedClaim } from "../../lib/scan/grounding";
 import type { PublicIdeaValidationResponse } from "../../lib/idea-validation";
 import { buildResultsIdeaValidationView } from "../../lib/results/idea-validation-presentation";
 import { RESULTS_IDEA_VALIDATION_MAX_IDEAS } from "../../lib/results/idea-validation-contract";
+import { categoryAssessmentForTitle } from "../../lib/scan/category-card";
 import {
   formatLegacyOpportunityScore,
   getLegacyOpportunityScoreTone,
@@ -89,7 +90,7 @@ function ReviewClaim({ claim, scanId }: { claim: ScanGroundedClaim; scanId: stri
       {claim.inferenceReason && <p className="text-gray-400">{claim.inferenceReason}</p>}
       {claim.evidenceRefs.map(({ evidenceId, relevance }) => (
         <a key={evidenceId} className="ml-2 text-cyan-300 underline" href={`#${scanId}-${evidenceId}`}>
-          {evidenceId}{relevance === "contradicting" ? " (contradictory)" : ""}
+          {evidenceId}{relevance === "contradicting" ? " (contradicting)" : relevance === "supporting" ? " (supporting)" : ""}
         </a>
       ))}
     </li>
@@ -109,6 +110,7 @@ function ScanResearchReview({ research, scanId }: { research: ScanResearch; scan
 
   return (
     <div className="mt-6 space-y-4">
+      <h4 className="font-semibold">Current Scan grounding</h4>
       <p className="text-sm text-violet-200">{reliabilityLabels[research.reliability]} · Evidence support heuristic {research.supportScore}/10</p>
       {solution.validationReadiness.readiness === "not_ready" && (
         <p className="text-sm text-gray-300">The current evidence is insufficient to recommend a solution. Review the next validation step.</p>
@@ -131,7 +133,7 @@ function ScanResearchReview({ research, scanId }: { research: ScanResearch; scan
           {item.discoveryCitations?.length ? item.discoveryCitations.map((citation) => (
             <div key={citation.evidenceId} className="mt-2 text-gray-300">
               <a className="text-cyan-300 underline" href={citation.url} target="_blank" rel="noreferrer">{citation.title}</a>
-              {citation.relationship === "contradicts" && <span className="ml-2">Contradictory report</span>}
+              <span className="ml-2">{citation.relationship === "contradicts" ? "Contradictory report" : "Supporting report"}</span>
               <blockquote>“{citation.excerpt}”</blockquote>
             </div>
           )) : (
@@ -139,7 +141,7 @@ function ScanResearchReview({ research, scanId }: { research: ScanResearch; scan
               {item.weeklySources?.length ? item.weeklySources.map((source) => (
                 <div key={source.id} className="mt-2 text-gray-300">
                   <a className="text-cyan-300 underline" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-                  <p>Indexed excerpt · Published {source.publishedAt || "date unknown"}</p>
+                  <p>Indexed excerpt · Published {source.publishedAt || "date unknown"}{source.stance && ` · ${source.stance}`}</p>
                   <blockquote>“{source.excerpt}”</blockquote>
                 </div>
               )) : <blockquote className="mt-2 whitespace-pre-line break-words text-gray-300">{item.excerpt}</blockquote>}
@@ -315,18 +317,7 @@ export default function ResultsPage() {
       setEvidenceAnalyses(analysisData);
       setScanSources(sourcesData);
 
-      const opportunitiesForValidation = (opportunitiesData || []).map((opportunity) => {
-        const scan = (scansData || []).find((item) => item.id === opportunity.scan_id);
-        const analysis = analysisData.find((item) => item.scan_id === opportunity.scan_id);
-
-        return {
-          id: opportunity.id,
-          title: opportunity.title,
-          summary: opportunity.mvp || opportunity.pricing,
-          problem: opportunity.pain || analysis?.evidence_summary || undefined,
-          audience: opportunity.customer || scan?.audience || analysis?.audience_summary || undefined,
-        };
-      });
+      const opportunitiesForValidation = (opportunitiesData || []).map(({ id }) => ({ id }));
 
       const contractCompatibleValidationIdeas = opportunitiesForValidation.slice(0, RESULTS_IDEA_VALIDATION_MAX_IDEAS);
 
@@ -807,6 +798,9 @@ export default function ResultsPage() {
                           const saving = savingId === opportunity.id;
 
                           const validation = ideaValidations[opportunity.id];
+                          const category = categoryAssessmentForTitle(research?.solution, opportunity.title);
+                          const validationStep = category?.category === research?.solution.recommendedCategory
+                            ? research?.solution.nextValidationAction : undefined;
                           const validationView = validation
                             ? buildResultsIdeaValidationView(validation)
                             : null;
@@ -837,11 +831,11 @@ export default function ResultsPage() {
                                           tone="violet"
                                         />
                                       )}
-                                      <InfoBadge
+                                      {!category && opportunity.difficulty && <InfoBadge
                                         label="Difficulty"
                                         value={opportunity.difficulty}
                                         tone="amber"
-                                      />
+                                      />}
                                       {(scan.market || evidenceAnalysis?.inferred_market) && (
                                         <InfoBadge
                                           label="Market"
@@ -888,17 +882,22 @@ export default function ResultsPage() {
                               {validation && validationView && (
                                 <section className="border-b border-white/10 bg-black/20 p-6 md:p-8">
                                   <p className="text-xs font-semibold uppercase tracking-[0.26em] text-violet-200">
-                                    Evidence Alignment
+                                    Evidence Alignment · Prior internal evidence
                                   </p>
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-300">
-                                    Evidence Alignment measures how strongly an idea aligns with market intelligence SaaSScout already has.
+                                    This comparison uses earlier owner-scoped Scan evidence and excludes reused sources and generated records.
                                   </p>
                                   <h4 className="mt-3 text-xl font-semibold text-white">
                                     {validationView.statusLabel}
                                   </h4>
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-300">
-                                    {validation.evidenceSummary}
+                                    {validation.status === "insufficient_evidence"
+                                      ? "No eligible prior evidence with a clear direction matched this opportunity."
+                                      : validation.evidenceSummary}
                                   </p>
+                                  {Boolean(validation.mixedPriorEvidenceCount) && <p className="mt-3 text-sm text-gray-300">
+                                    {validation.mixedPriorEvidenceCount} related earlier Scan(s) recorded both supporting and contradicting excerpts.
+                                  </p>}
                                   <p className="mt-3 max-w-5xl text-sm leading-7 text-gray-400">
                                     {validationView.recommendationText}
                                   </p>
@@ -962,29 +961,40 @@ export default function ResultsPage() {
                                   </div>
                                   <div className="lg:col-span-7">
                                     <IntelligencePanel
-                                      eyebrow="Initial product wedge"
-                                      title="Suggested MVP"
+                                      eyebrow="Solution hypothesis"
+                                      title="Proposed mechanism"
                                     >
-                                      {opportunity.mvp}
+                                      {category?.rationale.text ?? opportunity.mvp}
                                     </IntelligencePanel>
                                   </div>
                                   <div className="lg:col-span-7">
                                     <IntelligencePanel
-                                      eyebrow="Monetization signal"
-                                      title="Pricing direction"
+                                      eyebrow="Current Scan"
+                                      title="Reported commercial signals"
                                       accent="cyan"
                                     >
                                       {opportunity.pricing}
                                     </IntelligencePanel>
                                   </div>
-                                  <div className="lg:col-span-5">
+                                  {!category && opportunity.difficulty && <div className="lg:col-span-5">
                                     <IntelligencePanel
                                       eyebrow="Execution load"
                                       title="Build difficulty"
                                     >
                                       {opportunity.difficulty}
                                     </IntelligencePanel>
-                                  </div>
+                                  </div>}
+                                  {category && [
+                                    { title: "Potential advantages", claims: category.advantages },
+                                    { title: "Constraints and prerequisites", claims: [...category.limitations, ...category.prerequisites] },
+                                    { title: "Next validation experiment", claims: validationStep ? [validationStep] : [] },
+                                  ].filter(({ claims }) => claims.length).map(({ title, claims }) => (
+                                    <div key={title} className="lg:col-span-6">
+                                      <IntelligencePanel eyebrow="Category assessment" title={title}>
+                                        <ul className="space-y-3">{claims.map((claim, index) => <ReviewClaim key={index} claim={claim} scanId={scan.id} />)}</ul>
+                                      </IntelligencePanel>
+                                    </div>
+                                  ))}
                                 </section>
 
                                 {sources.length > 0 && (

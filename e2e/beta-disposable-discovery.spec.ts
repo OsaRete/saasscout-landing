@@ -51,7 +51,7 @@ test("Discovery cites original excerpts, reopens owner history and hands off wit
   await page.goto(`${app}/discover`);
 
   let lostKey: string | undefined;
-  let discoveryResult: { discovery: { id: string }; problems: { id: string; problem_title: string }[] } | undefined;
+  let discoveryResult: { discovery: { id: string }; problems: { id: string; problem_title: string; affected_niches: string }[] } | undefined;
   await page.route(discoveryEndpoint, async (route) => {
     lostKey = route.request().headers()["idempotency-key"];
     const response = await route.fetch({ maxRedirects: 0 });
@@ -105,6 +105,15 @@ test("Discovery cites original excerpts, reopens owner history and hands off wit
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const contextEndpoint = `${workflowEndpoint}?discoveryProblemId=${problem.id}`;
+  const preview = await page.request.get(contextEndpoint, { headers: auth(owner.token) });
+  expect(preview.status()).toBe(200);
+  expect(preview.headers()["cache-control"]).toContain("no-store");
+  expect(await preview.json()).toMatchObject({
+    title: problem.problem_title,
+    discovery: { audience: problem.affected_niches },
+    externalSourceCount: 3,
+  });
+  expect((await page.request.get(contextEndpoint)).status()).toBe(401);
   expect(await other.browser.from("opportunity_discoveries").select("id").eq("id", result.discovery.id))
     .toMatchObject({ error: null, data: [] });
   expect(await other.browser.from("discovered_problems").select("research_provenance").eq("id", problem.id))
@@ -122,6 +131,7 @@ test("Discovery cites original excerpts, reopens owner history and hands off wit
   })).status()).toBe(400);
   expect(await admin.from("scan").select("id").eq("user_id", other.id)).toMatchObject({ error: null, data: [] });
 
+  const beforeScanPreview = providerLog().length;
   await page.goto(`${app}/scan?market=Agencies&evidence=${encodeURIComponent(reportingExcerpt)}&problemId=${problem.id}`);
   await expect(page.getByPlaceholder(/Example: Paste Reddit posts/)).toHaveValue("");
   await expect(page.getByRole("button", { name: "Find Opportunities" })).toBeDisabled();
@@ -130,6 +140,13 @@ test("Discovery cites original excerpts, reopens owner history and hands off wit
   await page.getByRole("button", { name: "Prepare Deep Scan" }).click();
   await expect(page).toHaveURL(`${app}/scan?discoveryProblemId=${problem.id}`);
   await expect(page.getByText(`Deep Scan for ${problem.problem_title}`, { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Market / Niche", { exact: true })).toHaveValue(problem.problem_title);
+  await expect(page.getByLabel("Target audience", { exact: true })).toHaveValue(problem.affected_niches);
+  await expect(page.getByPlaceholder("Global, US, Brazil, LatAm...")).toHaveValue("");
+  await expect(page.getByPlaceholder(/Example: Paste Reddit posts/)).toHaveValue("");
+  await expect(page.getByRole("link", { name: "Review original Discovery sources" })).toHaveAttribute("href", `/discover?problemId=${problem.id}`);
+  expect(providerLog().length).toBe(beforeScanPreview);
+  await page.getByLabel("Target audience", { exact: true }).fill("Fixture edited audience");
   const scanResponse = page.waitForResponse((response) => response.url() === workflowEndpoint);
   await page.getByRole("button", { name: "Find Opportunities" }).click();
   const scan = await scanResponse;
@@ -137,6 +154,8 @@ test("Discovery cites original excerpts, reopens owner history and hands off wit
   expect(scan.status(), JSON.stringify(body)).toBe(200);
   expect(body.workflow.evidenceSummary).toMatchObject({ independentSourceCount: 3, derivedSourceCount: 1 });
   await expect(page).toHaveURL(`${app}/results?scanId=${body.scanId}`);
+  expect(await owner.browser.from("scan").select("audience").eq("id", body.scanId).single())
+    .toMatchObject({ error: null, data: { audience: "Fixture edited audience" } });
   await expect(page.getByText(contraryExcerpt, { exact: false })).toBeVisible();
   const scanResearch = await admin.from("evidence_analysis").select("research_provenance").eq("scan_id", body.scanId).single();
   expect(scanResearch).toMatchObject({ error: null, data: { research_provenance: {

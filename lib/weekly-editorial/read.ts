@@ -35,7 +35,8 @@ export async function resolveWeeklyOpportunity(readerId: string, reference: stri
   const opportunity = content?.version === 1 && content.opportunities.find(({ key }) => key === ref.key);
   if (!content || !opportunity) throw new WeeklyOpportunityUnavailable();
   const sources = opportunity.observations.flatMap(({ sourceId, excerpt }) => {
-    const source = content.sources.find((item) => item.id === sourceId && item.kind === "indexed_excerpt" && item.excerpt.includes(excerpt));
+    const source = content.sources.find((item) => item.id === sourceId &&
+      (item.kind === "indexed_excerpt" || (item.kind === "document_excerpt" && item.document)) && item.excerpt.includes(excerpt));
     if (!source) return [];
     return [{ ...source, excerpt }];
   });

@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import OpenAI from "openai";
 import { readFileSync } from "node:fs";
-import { withProviderBudget, dispatchProviderFetch, ProviderBudgetError, bindWeeklySpendingAttempt, spendingRequestId } from "../lib/spending/provider-budget.ts";
+import { withProviderBudget, dispatchProviderFetch, fetchClaimedSerpApiSearch, ProviderBudgetError, bindWeeklySpendingAttempt, spendingRequestId } from "../lib/spending/provider-budget.ts";
+import { requireDiscoveryProviderAvailability } from "../lib/spending/discovery-admission.ts";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const url = "https://openrouter.ai/api/v1/chat/completions";
-const envelope = { model: "openai/gpt-4.1-mini", max_tokens: 3200, messages: [] };
+const envelope = { model: "openai/gpt-4.1-mini", max_tokens: 3200, messages: [{ role: "user", content: "Synthetic evidence." }] };
 const init = { method: "POST", body: JSON.stringify(envelope) };
 const identity = { userId: "verified-owner", workflow: "discovery" as const, requestId: "durable-request" };
 function ledger() {
@@ -22,6 +24,93 @@ function ledger() {
   } };
 }
 const noTransport: typeof fetch = async () => { throw new Error("Forbidden provider dispatch"); };
+
+const searchId = "0123456789abcdef01234567";
+const searchUrl = new URL("https://serpapi.com/search.json?engine=google&num=10&async=true&api_key=fixture");
+const searchReceipt = (status: string, id = searchId) => Response.json({ search_metadata: { id, status } });
+
+test("Discovery captures the queued search ID and settles once from its terminal archive", async () => {
+  const actions: string[] = [];
+  const response = await fetchClaimedSerpApiSearch(searchUrl, undefined, async (input, options) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, searchUrl.origin);
+    assert.equal(url.searchParams.get("api_key"), "fixture");
+    assert.equal(options?.redirect, "error");
+    actions.push(url.pathname);
+    if (url.pathname === "/search.json") return searchReceipt("Queued");
+    return searchReceipt("Success");
+  }, async () => { actions.push("settled"); }, async (id) => { actions.push(id); });
+  assert.equal((await response.json()).search_metadata.status, "Success");
+  assert.deepEqual(actions, ["/search.json", searchId, "/searches/" + searchId + ".json", "settled"]);
+});
+
+test("a verified terminal SerpApi error releases concurrency while reporting the failure", async () => {
+  let settled = 0;
+  const response = await fetchClaimedSerpApiSearch(searchUrl, undefined, async () => searchReceipt("Error"),
+    async () => { settled++; }, async (id) => { assert.equal(id, searchId); });
+  assert.equal((await response.json()).search_metadata.status, "Error");
+  assert.equal(settled, 1);
+});
+
+for (const scenario of ["lost submission", "expired polling", "wrong archive ID"] as const) {
+  test(`Discovery holds its slot without resubmission after ${scenario}`, async () => {
+    let dispatches = 0;
+    const captured: string[] = [];
+    await assert.rejects(fetchClaimedSerpApiSearch(searchUrl, undefined, async () => {
+      dispatches++;
+      if (scenario === "lost submission") throw new TypeError("Connection lost");
+      if (dispatches === 1) return searchReceipt("Queued");
+      return searchReceipt("Success", "ffffffffffffffffffffffff");
+    }, async () => { assert.fail("Unverified search must stay held"); }, async (id) => { captured.push(id); },
+    scenario === "expired polling" ? 10 : 3_000));
+    assert.equal(dispatches, scenario === "wrong archive ID" ? 2 : 1);
+    assert.deepEqual(captured, scenario === "lost submission" ? [] : [searchId]);
+  });
+}
+
+test("Discovery availability fails before admission when global capacity cannot support a search and model", async (t) => {
+  const previous = { openrouter: process.env.OPENROUTER_API_KEY, serpapi: process.env.SERPAPI_API_KEY };
+  process.env.OPENROUTER_API_KEY = "fixture";
+  process.env.SERPAPI_API_KEY = "fixture";
+  t.after(() => {
+    for (const [key, value] of [["OPENROUTER_API_KEY", previous.openrouter], ["SERPAPI_API_KEY", previous.serpapi]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const policy = { enabled: false, total_requests: 8, search_requests: 4, openrouter_requests: 4, serpapi_requests: 4, x_requests: 0, max_concurrent: 1 };
+  const used = { total: 0, search: 0, openrouter: 0, serpapi: 0 };
+  const result = (key: keyof typeof used) => Promise.resolve({ count: used[key], error: null });
+  const client = { from(table: string) {
+    if (table === "application_spending_policy") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: policy, error: null }) }) }) };
+    return { select: () => ({ gte: () => Object.assign(result("total"), {
+      eq: (_field: string, provider: "openrouter" | "serpapi") => result(provider),
+      in: () => result("search"),
+    }) }) };
+  } } as unknown as Pick<SupabaseClient, "from">;
+  await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
+  policy.enabled = true;
+  await requireDiscoveryProviderAvailability(client);
+  used.search = 4;
+  await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
+  used.search = 3;
+  used.total = 7;
+  await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
+});
+
+test("token-heavy and non-text requests fail before reservation even below the byte cap", async () => {
+  const client = ledger();
+  for (const messages of [
+    [{ role: "user", content: " testing".repeat(11_000) }],
+    [{ role: "user", content: [{ type: "text", text: "unsupported shape" }] }],
+  ]) {
+    const body = JSON.stringify({ ...envelope, messages });
+    assert.ok(Buffer.byteLength(body) < 131_072);
+    await withProviderBudget(identity, () => assert.rejects(
+      dispatchProviderFetch(url, { ...init, body }, noTransport), ProviderBudgetError), client);
+  }
+  assert.deepEqual(client.calls, []);
+});
 
 test("missing workflow identity denies before transport or admin client", async () => {
   await assert.rejects(dispatchProviderFetch(url, init, noTransport), ProviderBudgetError);
@@ -59,6 +148,38 @@ test("ambiguous transport or response body failure retains active reservation an
     await withProviderBudget(identity,()=>assert.rejects(dispatchProviderFetch(url,init,transport)),client);
     assert.deepEqual(client.calls.map(c=>c.name),['application_reserve_provider','application_dispatch_provider']);
   }
+});
+test("captures the OpenRouter generation against its durable slot before downstream JSON validation", async (t) => {
+  const client = ledger();
+  const env = {
+    NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:56921",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-token",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const recorded: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, options?: RequestInit) => {
+    assert.equal(String(input), "http://127.0.0.1:56921/rest/v1/operational_events");
+    assert.deepEqual(client.calls.map(({ name }) => name), ["application_reserve_provider", "application_dispatch_provider"]);
+    recorded.push(JSON.parse(String(options?.body)));
+    return new Response(null, { status: 201 });
+  });
+  const response = await withProviderBudget(identity, () => dispatchProviderFetch(url, init, async () => Response.json({
+    id: "gen-offline-provider-receipt", choices: [{ message: { content: "not the expected JSON" } }],
+  })), client);
+  const payload = await response.json();
+  assert.throws(() => JSON.parse(payload.choices[0].message.content), SyntaxError);
+  assert.deepEqual(client.calls.map(({ name }) => name), ["application_reserve_provider", "application_dispatch_provider", "application_finish_provider"]);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].request_id, "durable-request:1");
+  assert.equal(recorded[0].event_type, "provider_generation_received");
+  assert.deepEqual(recorded[0].safe_metadata, { generationId: "gen-offline-provider-receipt", slot: 1 });
 });
 test("received HTTP failure conservatively retains concurrency and usage",async()=>{
   const client=ledger();

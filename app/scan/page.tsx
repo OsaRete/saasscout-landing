@@ -53,14 +53,16 @@ type UserCapabilities = {
 
 type LinkedScanContext = {
   id: string;
+  key: string;
   title: string;
   externalSourceCount: number;
   editionId?: string;
   synthetic?: boolean;
+  discovery?: { audience?: string; problem?: string; solutionHypotheses?: string };
   weekly?: { segment: string; problem: string; researchObjective: string };
 };
 
-type ScanFieldEdit = { weeklyOpportunity: string | null; value: string };
+type ScanFieldEdit = { contextKey: string | null; value: string };
 
 function formatFileSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
@@ -80,14 +82,19 @@ function ScanPageContent() {
   const hasDiscoveryLink = searchParams.has("discoveryProblemId");
   const hasWeeklyLink = searchParams.has("weeklyOpportunity");
   const linkedContextId = hasWeeklyLink ? weeklyOpportunity : discoveryProblemId;
+  const invalidContextLink = (hasDiscoveryLink && hasWeeklyLink) ||
+    searchParams.getAll("discoveryProblemId").length > 1 || searchParams.getAll("weeklyOpportunity").length > 1;
+  const contextKey = linkedContextId && !invalidContextLink
+    ? `${hasWeeklyLink ? "weeklyOpportunity" : "discoveryProblemId"}:${linkedContextId}`
+    : null;
   const contextType = hasWeeklyLink ? "Weekly opportunity" : "Discovery result";
   const hasContextLink = hasWeeklyLink || hasDiscoveryLink;
   const legacyLink = !hasContextLink &&
     ["evidence", "problemId", "problemTitle", "discoveryId"].some((name) => searchParams.has(name));
   const [linkedContext, setLinkedContext] = useState<LinkedScanContext | null>(null);
-  const [unavailableContextId, setUnavailableContextId] = useState<string | null>(null);
+  const [unavailableContextKey, setUnavailableContextKey] = useState<string | null>(null);
   const [processingScanId, setProcessingScanId] = useState<string | null>(null);
-  const researchContext = linkedContext?.id === linkedContextId ? linkedContext : null;
+  const researchContext = linkedContext?.key === contextKey ? linkedContext : null;
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -96,14 +103,16 @@ function ScanPageContent() {
 
   const [marketEdit, setMarketEdit] = useState<ScanFieldEdit>();
   const [audienceEdit, setAudienceEdit] = useState<ScanFieldEdit>();
+  const [regionEdit, setRegionEdit] = useState<ScanFieldEdit>();
   const weeklyContext = researchContext?.weekly;
-  const market = marketEdit?.weeklyOpportunity === weeklyOpportunity
+  const discoveryContext = researchContext?.discovery;
+  const market = marketEdit?.contextKey === contextKey
     ? marketEdit.value
-    : researchContext?.weekly ? researchContext.title : "";
-  const audience = audienceEdit?.weeklyOpportunity === weeklyOpportunity
+    : researchContext?.title.trim().slice(0, 120) ?? "";
+  const audience = audienceEdit?.contextKey === contextKey
     ? audienceEdit.value
-    : weeklyContext?.segment ?? "";
-  const [region, setRegion] = useState("");
+    : weeklyContext?.segment ?? discoveryContext?.audience ?? "";
+  const region = regionEdit?.contextKey === contextKey ? regionEdit.value : "";
   const [evidence, setEvidence] = useState("");
   const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
 
@@ -162,7 +171,7 @@ if (profileData) {
   }, [router]);
 
   useEffect(() => {
-    if (!userId || !linkedContextId || (hasDiscoveryLink && hasWeeklyLink)) return;
+    if (!userId || !linkedContextId || !contextKey) return;
     const controller = new AbortController();
     const reference = linkedContextId;
 
@@ -177,14 +186,20 @@ if (profileData) {
         });
         if (!response.ok) throw new Error("Research context unavailable");
         const body = await response.json();
-        if (!controller.signal.aborted) setLinkedContext({ ...body, id: reference });
+        if (!controller.signal.aborted) {
+          setLinkedContext({ ...body, id: reference, key: contextKey });
+          setUnavailableContextKey(null);
+        }
       } catch {
-        if (!controller.signal.aborted) setUnavailableContextId(reference);
+        if (!controller.signal.aborted) {
+          setLinkedContext(null);
+          setUnavailableContextKey(contextKey);
+        }
       }
     }
     void loadContext();
     return () => controller.abort();
-  }, [hasDiscoveryLink, hasWeeklyLink, linkedContextId, userId]);
+  }, [contextKey, hasWeeklyLink, linkedContextId, userId]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -414,8 +429,14 @@ if (profileData) {
                 )}
                 {researchContext.synthetic ? (
                   <p className="mt-1">Synthetic local acceptance edition. Review these fictional excerpts in Weekly Intelligence.</p>
-                ) : (
-                  <p className="mt-1">{hasWeeklyLink ? "Scan evidence comes from the published source excerpts." : "Discovery interpretations and proposed solutions are AI context."}</p>
+                ) : hasWeeklyLink && <p className="mt-1">Scan evidence comes from the published source excerpts.</p>}
+                {discoveryContext && (
+                  <div className="my-2 space-y-1">
+                    <p>Review the imported fields before starting your Scan.</p>
+                    {discoveryContext.problem && <p><span className="font-medium">Discovery interpretation</span> · {discoveryContext.problem}</p>}
+                    {discoveryContext.solutionHypotheses && <p><span className="font-medium">Solution hypotheses</span> · {discoveryContext.solutionHypotheses}</p>}
+                    <Link className="underline" href={`/discover?problemId=${encodeURIComponent(researchContext.id)}`}>Review original Discovery sources</Link>
+                  </div>
                 )}
                 {researchContext.editionId && (
                   <Link className="underline" href={`/weekly?editionId=${researchContext.editionId}#weekly-evidence`}>Review Weekly source excerpts</Link>
@@ -431,7 +452,7 @@ if (profileData) {
             )}
             {hasContextLink && !researchContext && (
               <p role="status" className="text-sm text-gray-300">
-                {!linkedContextId || (hasWeeklyLink && hasDiscoveryLink) || unavailableContextId === linkedContextId
+                {!contextKey || unavailableContextKey === contextKey
                   ? <>This {contextType} is unavailable. <Link className="underline" href="/scan">Start a new Scan</Link></>
                   : `Loading ${contextType} context…`}
               </p>
@@ -448,9 +469,9 @@ if (profileData) {
                 id="scan-market"
                 type="text"
                 maxLength={120}
-                placeholder={(!weeklyContext && researchContext?.title) || "Context: Freelance designers, fitness coaches, book authors..."}
+                placeholder="Context: Freelance designers, fitness coaches, book authors..."
                 value={market}
-                onChange={(e) => setMarketEdit({ weeklyOpportunity, value: e.target.value })}
+                onChange={(e) => setMarketEdit({ contextKey, value: e.target.value })}
                 className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
               />
             </div>
@@ -467,7 +488,7 @@ if (profileData) {
                   maxLength={120}
                   placeholder="Solo founders, agencies, coaches..."
                   value={audience}
-                  onChange={(e) => setAudienceEdit({ weeklyOpportunity, value: e.target.value })}
+                  onChange={(e) => setAudienceEdit({ contextKey, value: e.target.value })}
                   className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
                 />
               </div>
@@ -482,7 +503,7 @@ if (profileData) {
                   maxLength={80}
                   placeholder="Global, US, Brazil, LatAm..."
                   value={region}
-                  onChange={(e) => setRegion(e.target.value)}
+                  onChange={(e) => setRegionEdit({ contextKey, value: e.target.value })}
                   className="w-full rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-4 text-white outline-none transition placeholder:text-gray-600 focus:border-violet-500"
                 />
               </div>

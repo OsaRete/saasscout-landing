@@ -49,7 +49,7 @@ The existing canonical table stores one edition per Bahia Monday with stable IDs
 
 The accepted PostgreSQL storage projection including indexes, inline excerpts and four reservation rows per edition is **425,984 B at 52 editions**, **811,008 B at 156**, and **1,212,416 B at 260**. These are measurements of fixture-shaped tables and do not include backups, WAL, bloat, logging or billing. [Archive storage methodology](./BETA05_MIGRATION_CHECKPOINT.md#j-editorial-archive-retention-and-future-data-moat)
 
-The 13 temporarily retained fixtures covered the distinct Bahia Mondays from **August 24 to November 16, 2026**. Each displayed the synthetic local acceptance label and used reserved example hosts. The protected `active-edition-manifest.json` under `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/` records the exact UUIDs, periods and content digests. The matching manifest, scripts and hashes are outside Git. All 13 editions have since been removed.
+The 13 temporarily retained fixtures covered the distinct Bahia Mondays from **August 24 to November 16, 2026**. Each displayed the synthetic local acceptance label and used reserved example hosts. The protected local edition manifest records the exact UUIDs, periods and content digests. The matching manifest, scripts and hashes are outside Git. All 13 editions have since been removed.
 
 Three temporary Auth identities, their sessions, profiles and permission rows, the fixture's Validation write budget, the private study and its link were removed. The cleanup took exclusive locks on the two Validation tables, verified the exact synthetic ownership and lack of descendants, and restored both append-only guards within the same transaction. The unrelated control and unchanged enabled guards were independently verified in disposable PostgreSQL. The active post-cleanup data comparison found only the 13 retained editions and 12 appended Supabase Auth audit entries from fixture operations. All 2,912 pre-existing audit entries matched their original fingerprint. The audit trail remains append-only.
 
@@ -101,7 +101,7 @@ The same server-side resolver enforces reader eligibility and publication and ve
 | `BETA_ACCEPTANCE_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node scripts/beta05-weekly-acceptance.mjs "$fixture/db"` | In a disposable source copy using project `beta05-handoff`, the launcher's production Next.js build and Chromium suite passed. The suite exercised both handoffs, unauthorized and unpublished references, a real-shaped explicit Scan with mocked providers, and synthetic rejection. It intercepted 14 search, seven Weekly model and two Scan model transport attempts. Unexpected egress was zero. |
 | `git diff --check` and `git diff --cached --check` | Both passed. The Studio customization is outside the focused commit. |
 
-The protected handoff verification logs and browser probe are under `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/handoff/` (`$evidence` above). Two interrupted browser harness runs left temporary identities. Both were removed through local Auth, and all 2,927 pre-existing audit entries matched their original fingerprint. The sole data difference across the 128 relation fingerprints was 24 appended Auth audit rows from testing. Founder records, Scan quotas and claims, Validation and the editorial archive matched. All 13 retained editions matched the approved manifest by ID, period and payload digest. The local ledger remains 61 applied, zero pending, with the approved BETA-05 migration recorded once. Both encrypted backup checksums passed.
+The protected verification logs and browser probe are in the local handoff evidence directory (`$evidence` above). Two interrupted browser harness runs left temporary identities. Both were removed through local Auth, and all 2,927 pre-existing audit entries matched their original fingerprint. The sole data difference across the 128 relation fingerprints was 24 appended Auth audit rows from testing. Founder records, Scan quotas and claims, Validation and the editorial archive matched. All 13 retained editions matched the approved manifest by ID, period and payload digest. The local ledger remains 61 applied, zero pending, with the approved BETA-05 migration recorded once. Both encrypted backup checksums passed.
 
 Local Open Free admission and all six Validation methods remain enabled. The legacy quarantine had zero application-role grants, and the editorial resolver remained executable by the service role only. The live scheduler reported generation and publication off, the retired generation route returned 410, and Scan execution and advanced Data Moat settings remained disabled. Spending policy and Weekly limits remained at zero. The handoff produced zero generation claims, quota consumption, reservations, real provider dispatches or billable calls.
 
@@ -125,7 +125,7 @@ The running scheduler status showed generation and publication off, provider spe
 
 ### Commands and results
 
-`$closure` is `~/Library/Application Support/SaaSScout/beta05-closure.5sOJmd/` and `$evidence` is its protected `formal.vqTjdx/` subdirectory.
+`$closure` is the local BETA-05 closure directory and `$evidence` is its protected formal verification subdirectory.
 
 | Verification | Result |
 | --- | --- |

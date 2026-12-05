@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "./parse-unique-json.ts";
 import type { WeeklyModelOutput } from "./weekly-intelligence.ts";
 
 export type WeeklyModelParserStrategy = "direct_json" | "json_fence" | "plain_fence" | "single_object";
@@ -28,7 +29,7 @@ export function parseWeeklyModelResponse(content: string): { output: WeeklyModel
     if (wrappers.length > 160 || /[{}]|```/.test(wrappers)) throw new WeeklyModelResponseError("weekly_response_parse_failed");
     candidate = trimmed.slice(start, end); parserStrategy = "single_object";
   }
-  try { return { output: JSON.parse(candidate) as WeeklyModelOutput, parserStrategy, parseAttemptCount: 1 }; }
+  try { return { output: parseUniqueJson(candidate) as WeeklyModelOutput, parserStrategy, parseAttemptCount: 1 }; }
   catch { throw new WeeklyModelResponseError("weekly_response_parse_failed"); }
 }
 

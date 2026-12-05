@@ -22,8 +22,11 @@ globalThis.fetch = async (input, init) => {
     if (mode === "search-timeout") throw new DOMException("Fixture timeout", "TimeoutError");
     if (mode === "search-failure") return Response.json({ error: "Fixture provider unavailable" }, { status: 502 });
     const search = url.searchParams.get("q");
-    const data = search.startsWith("invoice") ? sources.slice(0, mode === "insufficient" ? 1 : mode === "contradictory" ? 3 : 2) : [];
-    return Response.json({ organic_results: [
+    const data = search.includes('"invoice reconciliation"') ? sources.slice(0, mode === "insufficient" ? 1 : mode === "contradictory" ? 3 : 2) : [];
+    return Response.json({ search_metadata: {
+      id: search.includes("user access review") ? "000000000000000000000002" : "000000000000000000000001",
+      status: "Success",
+    }, organic_results: [
       ...data,
       ...data.slice(0, 1).map((source) => ({ ...source, link: "https://example.net/syndicated", title: "Synthetic syndicated copy",
         snippet: source.snippet + " More context outside the copied report." })),
@@ -32,11 +35,13 @@ globalThis.fetch = async (input, init) => {
   }
   if (url.href === "https://openrouter.ai/api/v1/chat/completions" && typeof init?.body === "string") {
     const body = JSON.parse(init.body);
-    if (body.messages?.[0]?.content.startsWith("You edit a weekly market intelligence brief.")) {
+    const system = body.messages?.[0]?.content;
+    if (system?.startsWith("You edit a weekly market intelligence brief.") ||
+        system?.startsWith("Edit a concise SaaSScout Weekly intelligence brief.")) {
       const prompt = body.messages[1].content;
       assert.doesNotMatch(prompt, /SYNTHETIC_PRIVATE_|Excluded host|Synthetic syndicated copy/);
-      assert.equal(body.max_tokens, 3000);
-      assert.equal(body.model, "openai/gpt-4.1-mini");
+      assert(["openai/gpt-4.1-mini", "openai/gpt-5.4"].includes(body.model));
+      assert.equal(body.max_completion_tokens ?? body.max_tokens, body.model === "openai/gpt-5.4" ? 4000 : 3000);
       log("weekly-model");
       if (mode === "model-timeout") throw new DOMException("Fixture timeout", "TimeoutError");
       if (mode === "model-failure") return Response.json({ error: "Fixture provider unavailable" }, { status: 502 });

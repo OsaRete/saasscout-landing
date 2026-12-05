@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/cron": [
+      "./node_modules/pdfjs-dist/package.json",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+      "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas/package.json",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas/*.js",
+      "./node_modules/pdfjs-dist/node_modules/@napi-rs/canvas-linux-*/**/*",
+    ],
+  },
   async headers() {
     return [
       {

@@ -1,4 +1,6 @@
 import type { DiscoverySource } from "../knowledge/discovery-data-moat-sources.ts";
+import { parseUniqueJson } from "../parse-unique-json.ts";
+import { DEFAULT_COMMERCIAL_MODEL } from "../spending/commercial-model-id.ts";
 
 export type DiscoveredProblem = {
   problem_title: string;
@@ -21,7 +23,7 @@ export type DiscoveredProblem = {
 export const LEGACY_DISCOVERY_EVIDENCE_PLACEHOLDER =
   "External and internal signals suggest repeated workflow friction.";
 export const INSUFFICIENT_DISCOVERY_EVIDENCE = "insufficient_evidence";
-export const DISCOVERY_MODEL = "openai/gpt-4.1-mini";
+export const DISCOVERY_MODEL = DEFAULT_COMMERCIAL_MODEL;
 export const DISCOVERY_PROMPT_VERSION = "discovery@2";
 
 export type DiscoveryEvidenceSource = {
@@ -33,6 +35,7 @@ export type DiscoveryEvidenceSource = {
   snippet: string;
   collectedAt: string | null;
   publishedAt: string | null;
+  evidenceRole?: "problem" | "context";
 };
 
 export type DiscoveryCitation = Omit<DiscoveryEvidenceSource, "snippet"> & {
@@ -42,7 +45,7 @@ export type DiscoveryCitation = Omit<DiscoveryEvidenceSource, "snippet"> & {
 
 export type DiscoveryResearch = {
   version: typeof DISCOVERY_PROMPT_VERSION;
-  model: typeof DISCOVERY_MODEL;
+  model: string;
   citations: DiscoveryCitation[];
   alternatives: string;
   unknowns: string;
@@ -111,6 +114,7 @@ export function prepareDiscoveryEvidence(sources: readonly DiscoverySource[]): D
       snippet,
       collectedAt: source.collected_at ?? null,
       publishedAt: source.published_at ?? null,
+      ...(source.evidence_role ? { evidenceRole: source.evidence_role } : {}),
     });
   }
   return prepared;
@@ -146,16 +150,17 @@ function resolveCitations(value: unknown, sources: readonly DiscoveryEvidenceSou
     if (relationship !== "supports" && relationship !== "contradicts") throw new Error("Invalid Discovery citation relationship.");
     const source = sources.find((candidate) => candidate.evidenceId === evidenceId);
     if (!source || excerpt.length < 20 || excerpt === LEGACY_DISCOVERY_EVIDENCE_PLACEHOLDER ||
-        !source.snippet.includes(excerpt) || citations.some((reference) => reference.evidenceId === evidenceId)) return null;
+        !source.snippet.includes(excerpt) || (source.evidenceRole === "context" && relationship === "supports") ||
+        citations.some((reference) => reference.evidenceId === evidenceId)) return null;
     const { evidenceId: id, sourceGroup, sourceType, title, url, collectedAt, publishedAt } = source;
     citations.push({ evidenceId: id, sourceGroup, sourceType, title, url, collectedAt, publishedAt, relationship, excerpt });
   }
   return citations;
 }
 
-export function parseDiscoveryAnalysis(content: string, sources: readonly DiscoveryEvidenceSource[]) {
+export function parseDiscoveryAnalysis(content: string, sources: readonly DiscoveryEvidenceSource[], model = String(DISCOVERY_MODEL)) {
   const fenced = /^\s*```(?:json)?\s*([\s\S]*?)\s*```\s*$/i.exec(content);
-  const analysis = record(JSON.parse(fenced?.[1] ?? content));
+  const analysis = record(parseUniqueJson(fenced?.[1] ?? content));
   const summary = requiredText(analysis.summary, 800);
   if (!Array.isArray(analysis.problems) || analysis.problems.length > 8) throw new Error("Invalid Discovery model problems.");
 
@@ -190,7 +195,7 @@ export function parseDiscoveryAnalysis(content: string, sources: readonly Discov
     problems.push({
       ...problem,
       source_evidence: citations.map(({ title, url, excerpt }) => `${title} (${url})\n“${excerpt}”`).join("\n\n"),
-      research_provenance: { version: DISCOVERY_PROMPT_VERSION, model: DISCOVERY_MODEL, citations, ...research },
+      research_provenance: { version: DISCOVERY_PROMPT_VERSION, model, citations, ...research },
     });
   }
 

@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "../parse-unique-json.ts";
 import { EDITORIAL_LIMITS, WEEKLY_BEATS, type Citation, type EditorialContent, type EditorialOpportunity, type EditorialObservation, type EditorialSource, type PublishedEdition, type WeeklyBeat } from "./contract.ts";
 
 export class WeeklyQualityError extends Error {
@@ -33,7 +34,7 @@ function interpretation(input: unknown, limit = 400) {
 
 export function validateEditorialOutput(raw: string, sources: EditorialSource[]) {
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { fail(); }
+  try { parsed = parseUniqueJson(raw); } catch { fail(); }
   const output = object(parsed, ["brief", "opportunities"]);
   const byId = new Map(sources.map((source) => [source.id, source]));
 
@@ -57,7 +58,9 @@ export function validateEditorialOutput(raw: string, sources: EditorialSource[])
       const observation = object(entry, ["sourceId", "excerpt", "stance"]);
       const stance = observation.stance;
       if (stance !== "supporting" && stance !== "contradicting" && stance !== "context") fail();
-      return { ...citation(observation), stance };
+      const reference = citation(observation);
+      if (stance === "supporting" && byId.get(reference.sourceId)?.evidenceRole === "context") fail();
+      return { ...reference, stance };
     });
     if (new Set(observations.map(({ sourceId }) => sourceId)).size !== cohort.length ||
         observations.length !== cohort.length ||
@@ -112,7 +115,9 @@ export function buildEditorialContent(input: {
   return {
     version: 1, researchKey, sources, ...report, evolution,
     limitations: [
-      "These are bounded search excerpts from the listed origins. Distinct domains do not establish independent corroboration. Publication dates may be unknown.",
+      sources.some(({ kind }) => kind === "document_excerpt")
+        ? "These are bounded excerpts from the listed official documents. Findings are limited to their reported audits. Multiple excerpts from one document represent one origin."
+        : "These are bounded search excerpts from the listed origins. Distinct domains do not establish independent corroboration. Publication dates may be unknown.",
       "Editorial interpretations and commercial hypotheses require independent review. Indexed coverage cannot establish market growth, decline, or validated demand.",
       ...(report.opportunities.length ? [] : ["The collected evidence did not support an opportunity under this edition's editorial criteria."]),
       ...(evolution.length ? [] : ["There is insufficient comparable evidence to identify a market change."]),

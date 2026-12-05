@@ -1,8 +1,6 @@
 export type ScanGroundingMode = "evidence" | "inference";
-export type ScanEvidenceReferenceRelevance =
-  | "primary"
-  | "supporting"
-  | "contradicting";
+export const SCAN_EVIDENCE_REFERENCE_RELEVANCES = ["primary", "supporting", "contradicting"] as const;
+export type ScanEvidenceReferenceRelevance = typeof SCAN_EVIDENCE_REFERENCE_RELEVANCES[number];
 
 export type ScanEvidenceReference = Readonly<{
   evidenceId: string;
@@ -40,11 +38,7 @@ export type ScanGroundingValidationIssue = Readonly<{
 export const SCAN_GROUNDED_CLAIM_MAX_LENGTH = 1200;
 export const SCAN_INFERENCE_REASON_MAX_LENGTH = 280;
 
-const RELEVANCE_VALUES = new Set<ScanEvidenceReferenceRelevance>([
-  "primary",
-  "supporting",
-  "contradicting",
-]);
+const RELEVANCE_VALUES = new Set<ScanEvidenceReferenceRelevance>(SCAN_EVIDENCE_REFERENCE_RELEVANCES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

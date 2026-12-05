@@ -4,13 +4,13 @@ export const EDITORIAL_LIMITS = {
   sources: 8,
   excerptCharacters: 420,
   modelInputTokens: 12_000,
-  modelOutputTokens: 3_000,
   modelRequests: 2,
 } as const;
 
 export const WEEKLY_BEATS = {
-  "invoice-reconciliation": { label: "Invoice reconciliation", query: "invoice reconciliation exceptions manual accounting workflow limitations" },
-  "access-review-evidence": { label: "Access review evidence", query: "user access review audit evidence manual workflow limitations" },
+  "invoice-reconciliation": { label: "Invoice reconciliation", query: '"invoice matching" OR ("invoice reconciliation" ("exceptions" OR "manual review" OR "mismatch"))' },
+  "access-review-evidence": { label: "Access review evidence", query: '("user access review" OR "access certification" OR "entitlement review") ("spreadsheet" OR "manual" OR "audit evidence" OR "limitations")' },
+  "disbursement-controls": { label: "Disbursement controls", query: "disbursement audit payment supporting documentation" },
 } as const;
 
 export type WeeklyBeat = keyof typeof WEEKLY_BEATS;
@@ -24,7 +24,9 @@ export type EditorialSource = {
   collectedAt: string;
   publishedAt: string | null;
   fingerprint: string;
-  kind: "indexed_excerpt";
+  kind: "indexed_excerpt" | "document_excerpt";
+  document?: { id: string; url: string; location: string; publishedAt: string };
+  evidenceRole?: "problem" | "context";
 };
 export type Citation = { sourceId: string; excerpt: string };
 export type EditorialObservation = Citation & { stance: "supporting" | "contradicting" | "context" };

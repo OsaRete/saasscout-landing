@@ -1,4 +1,5 @@
 import { withProviderBudget, ProviderBudgetError } from "../../../lib/spending/provider-budget.ts";
+import { requireDiscoveryProviderAvailability } from "../../../lib/spending/discovery-admission.ts";
 // app/api/discover-opportunities/route.ts
 
 import { NextResponse } from "next/server";
@@ -16,11 +17,16 @@ export async function POST(req: Request) {
   try {
     const user = await requireUser(req);
 
-    const requestId = req.headers.get("idempotency-key");
+    const requestId = req.headers.get("idempotency-key")?.toLowerCase();
     if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
       throw new AuthError("A valid Discovery request ID is required.", 400);
     }
     const client = createSupabaseAdminClient();
+    const previous = await client.from("application_discovery_admissions").select("request_id")
+      .eq("user_id", user.id).eq("request_id", requestId).maybeSingle();
+    if (previous.error) throw new AuthError("Discovery admission unavailable.", 503);
+    if (previous.data) throw new AuthError("This Discovery request was already admitted. Check Discovery history before starting another.", 409);
+    await requireDiscoveryProviderAvailability(client);
     const { data: admission, error } = await client.rpc("application_admit_discovery", {
       p_user_id: user.id, p_request_id: requestId,
     });

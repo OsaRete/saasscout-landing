@@ -5,25 +5,13 @@ import { aggregateUserDataMoat, type DataMoatAggregationClient } from "@/lib/dat
 import { buildIdeaValidationDataMoatContext, stripIdeaValidationDiagnostics, validateIdeaAgainstDataMoatContext } from "@/lib/idea-validation";
 import { RESULTS_IDEA_VALIDATION_MAX_IDEAS } from "@/lib/results/idea-validation-contract";
 import { recordOperationalEvent } from "@/lib/operational-events";
+import { priorScanEvidenceContext, readPriorScanEvidence } from "@/lib/results/prior-scan-evidence";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type ValidationRequestIdea = Readonly<{
-  id?: unknown;
-  title?: unknown;
-  summary?: unknown;
-  problem?: unknown;
-  audience?: unknown;
-}>;
-
-type AcceptedIdea = Readonly<{
-  id: string;
-  title: string;
-  summary?: string;
-  problem?: string;
-  audience?: string;
-}>;
+type AcceptedIdea = Readonly<{ id: string }>;
+const opportunityId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getSupabaseUserClient(req: Request) {
   const token = req.headers.get("authorization")?.slice("Bearer ".length).trim() || "";
@@ -34,27 +22,14 @@ function getSupabaseUserClient(req: Request) {
   );
 }
 
-function text(value: unknown, maxLength: number) {
-  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
-}
-
 function parseIdeas(body: unknown): { ideas: AcceptedIdea[]; requestedCount: number; error?: string } {
   if (!body || typeof body !== "object" || !Array.isArray((body as { ideas?: unknown }).ideas)) return { ideas: [], requestedCount: 0, error: "invalid_ideas" };
-  const rawIdeas = (body as { ideas: ValidationRequestIdea[] }).ideas;
+  const rawIdeas = (body as { ideas: Array<{ id?: unknown } | null> }).ideas;
   if (rawIdeas.length > RESULTS_IDEA_VALIDATION_MAX_IDEAS) return { ideas: [], requestedCount: rawIdeas.length, error: "too_many_ideas" };
 
   const ideas: AcceptedIdea[] = [];
-  for (const idea of rawIdeas) {
-    const id = text(idea.id, 120);
-    const title = text(idea.title, 180);
-    if (!id || !title) continue;
-    ideas.push(Object.freeze({
-      id,
-      title,
-      summary: text(idea.summary, 600) || undefined,
-      problem: text(idea.problem, 600) || undefined,
-      audience: text(idea.audience, 240) || undefined,
-    }));
+  for (const idea of rawIdeas) if (typeof idea?.id === "string" && opportunityId.test(idea.id)) {
+    ideas.push({ id: idea.id.toLowerCase() });
   }
 
   return { ideas, requestedCount: rawIdeas.length };
@@ -87,6 +62,11 @@ export async function POST(req: Request) {
     }
 
     const client = getSupabaseUserClient(req);
+    const owned = await client.from("opportunities").select("id,scan_id,title,mvp,pricing,pain,customer")
+      .eq("user_id", user.id).in("id", [...new Set(parsed.ideas.map(({ id }) => id))]);
+    if (owned.error) throw owned.error;
+    if (!owned.data.length) return NextResponse.json({ validations: {} });
+    const ownedById = new Map(owned.data.map((idea) => [idea.id, idea]));
     const aggregationStartedAt = Date.now();
     const aggregation = await aggregateUserDataMoat(client as unknown as DataMoatAggregationClient, user.id, {
       includeSharedContext: false,
@@ -94,11 +74,25 @@ export async function POST(req: Request) {
     });
     const aggregationDurationMs = Date.now() - aggregationStartedAt;
     const context = buildIdeaValidationDataMoatContext(aggregation);
+    const originIds = [...new Set(owned.data.map(({ scan_id }) => scan_id).filter(Boolean))];
+    if (!originIds.length) return NextResponse.json({ validations: {} });
+    const researchIds = [...new Set([...originIds, ...context.items
+      .filter((item) => item.source === "completed_scans").map(({ id }) => id)])];
+    const [origins, research] = await Promise.all([
+      client.from("scan").select("id,user_id,created_at,status").eq("user_id", user.id).eq("status", "completed").in("id", originIds),
+      client.from("evidence_analysis").select("scan_id,research_provenance").in("scan_id", researchIds),
+    ]);
+    if (origins.error || research.error) throw origins.error ?? research.error;
+    const evidenceByScan = new Map(research.data.map((row) => [row.scan_id, readPriorScanEvidence(row.research_provenance)]));
+    const priorContexts = new Map(origins.data.map((origin) => [origin.id, priorScanEvidenceContext(context, origin, evidenceByScan)]));
     const validationStartedAt = Date.now();
     const validations: Array<readonly [string, ReturnType<typeof stripIdeaValidationDiagnostics>]> = [];
     const validatedById = new Map<string, ReturnType<typeof stripIdeaValidationDiagnostics>>();
 
-    for (const idea of parsed.ideas) {
+    for (const requested of parsed.ideas) {
+      const idea = ownedById.get(requested.id);
+      const priorContext = idea && priorContexts.get(idea.scan_id);
+      if (!idea || !priorContext) continue;
       const existing = validatedById.get(idea.id);
       if (existing) {
         validations.push([idea.id, existing] as const);
@@ -109,11 +103,11 @@ export async function POST(req: Request) {
         userId: user.id,
         idea: {
           title: idea.title,
-          summary: idea.summary,
-          problem: idea.problem,
-          audience: idea.audience,
+          summary: (idea.mvp || idea.pricing)?.slice(0, 600),
+          problem: idea.pain?.slice(0, 600),
+          audience: idea.customer?.slice(0, 240),
         },
-        dataMoatContext: context,
+        dataMoatContext: priorContext,
       }));
       validatedById.set(idea.id, validation);
       validations.push([idea.id, validation] as const);

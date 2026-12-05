@@ -8,7 +8,7 @@ import { createScanArtifactPersistenceAuthorizationContext, type ScanArtifactPer
 import { runScanArtifactPersistenceShadow } from "./artifact-persistence-shadow-runner.ts";
 import { ingestScanEvidence, preflightScanEvidenceMultipartFiles, publicScanEvidenceErrorMessage, ScanEvidenceIngestionError, scanEvidenceHttpStatusForCode, type ScanDiscoverContextInput, type ScanEvidenceFileInput, type ScanExternalSnippetInput } from "./evidence-ingestion.ts";
 import { recordOperationalEvent } from "../operational-events.ts";
-import { deriveSuitabilityBand } from "./solution-intelligence.ts";
+import { categoryOpportunityTitle } from "./category-card.ts";
 import { buildSafeScanWorkflowLog, defaultScanWorkflowDependencies, executeScanWorkflow, isScanWorkflowFailure, scanWorkflowHttpStatusForFailure, ScanWorkflowError, validateScanWorkflowIntent, type ScanWorkflowAuthorizationContext, type ScanWorkflowFailureResult, type ScanWorkflowInput, type ScanWorkflowResult } from "./workflow.ts";
 import { DiscoveryContextUnavailable, loadScanDiscoveryContext } from "./discovery-context.ts";
 import { resolveWeeklyOpportunity, WeeklyOpportunityUnavailable } from "../weekly-editorial/read.ts";
@@ -50,6 +50,7 @@ function parseWeeklyReference(value: unknown) {
 
 async function loadWeeklyScanContext(userId: string, reference: string, client: ReturnType<typeof createScanOrchestrationPersistenceClient>) {
   const { editionId, key, opportunity, sources, synthetic } = await resolveWeeklyOpportunity(userId, reference, client);
+  const stances = new Map(opportunity.observations.map(({ sourceId, stance }) => [sourceId, stance]));
   return {
     title: WEEKLY_BEATS[key].label,
     editionId,
@@ -59,7 +60,10 @@ async function loadWeeklyScanContext(userId: string, reference: string, client: 
       problem: opportunity.problem,
       researchObjective: opportunity.next.action,
     },
-    externalSnippets: groupWeeklyScanEvidence(sources),
+    externalSnippets: groupWeeklyScanEvidence(sources).map((snippet) => ({
+      ...snippet,
+      sources: snippet.sources.map((source) => ({ ...source, stance: stances.get(source.id) })),
+    })),
   };
 }
 
@@ -122,11 +126,29 @@ async function persistLegacyResults(
 
   const { solutionIntelligence } = workflow;
   if (solutionIntelligence.validationReadiness.readiness === "not_ready" ||
+      solutionIntelligence.recommendedCategory === "no_build_recommended" ||
       workflow.problemCalibration.reliabilityClassification === "insufficient_evidence") return;
   const candidates = solutionIntelligence.evaluatedCategories
-    .filter((solution) => solution.category !== "validate_first")
+    .filter(({ category }) => category !== "validate_first" && category !== "no_build_recommended")
     .slice(0, 3);
-  const rows = candidates.map((solution) => { const suitabilityBand = deriveSuitabilityBand(solution.suitability); return ({ user_id: userId, scan_id: scanId, source_problem_title: legacyContext?.sourceProblemTitle || workflow.intent.market || p.inferred_market || null, source_problem_id: legacyContext?.sourceProblemId || null, source_discovery_id: legacyContext?.sourceDiscoveryId || null, title: `${solution.category.replace(/_/g, " ")} for ${p.inferred_market || workflow.intent.market || "this workflow"}`, score: Math.round(solution.suitability * 100) / 10, pain: p.pain_points || p.evidence_summary || "No pain point provided.", customer: p.audience_summary || workflow.intent.audience || "Not specified.", mvp: solution.rationale.text || "Not specified.", pricing: p.willingness_to_pay_signals || "Not specified.", difficulty: suitabilityBand === "best_fit" || suitabilityBand === "strong" ? "Medium" : "Hard", problem_summary: p.evidence_summary || p.pain_points || null, target_customer: p.audience_summary || null, mvp_roadmap: solution.rationale.text || null, validation_questions: workflow.solutionIntelligence.nextValidationAction.text || null, landing_page_idea: `${solution.category.replace(/_/g, " ")} for ${p.inferred_market || workflow.intent.market || "this market"}`, acquisition_channels: workflow.solutionIntelligence.validationReadiness.cheapestNextTest || null }); });
+  const rows = candidates.map((solution) => ({
+    user_id: userId,
+    scan_id: scanId,
+    source_problem_title: legacyContext?.sourceProblemTitle || workflow.intent.market || p.inferred_market || null,
+    source_problem_id: legacyContext?.sourceProblemId || null,
+    source_discovery_id: legacyContext?.sourceDiscoveryId || null,
+    title: categoryOpportunityTitle(solution.category, p.inferred_market || workflow.intent.market || "this workflow"),
+    score: Math.round(solution.suitability * 100) / 10,
+    pain: p.pain_points || p.evidence_summary || null,
+    customer: p.audience_summary || workflow.intent.audience || null,
+    mvp: solution.rationale.text,
+    pricing: p.willingness_to_pay_signals || null,
+    problem_summary: p.evidence_summary || p.pain_points || null,
+    target_customer: p.audience_summary || null,
+    mvp_roadmap: solution.prerequisites.map(({ text }) => text).join("\n") || null,
+    validation_questions: solution.category === solutionIntelligence.recommendedCategory
+      ? solutionIntelligence.nextValidationAction.text : null,
+  }));
   if (rows.length === 0) return;
   const { error: opportunityError } = await client.from("opportunities").insert(rows);
   if (opportunityError) throw opportunityError;
@@ -249,7 +271,7 @@ export async function getScanDiscoveryContext(request: Request) {
     const params = new URL(request.url).searchParams;
     const weeklyRef = params.get("weeklyOpportunity");
     if (weeklyRef !== null) {
-      if (params.has("discoveryProblemId")) throw new WeeklyOpportunityUnavailable();
+      if (params.has("discoveryProblemId") || params.getAll("weeklyOpportunity").length !== 1) throw new WeeklyOpportunityUnavailable();
       const context = await loadWeeklyScanContext(user.id, weeklyRef, createScanOrchestrationPersistenceClient());
       return Response.json({
         title: context.title, editionId: context.editionId, synthetic: context.synthetic, weekly: context.weekly,
@@ -257,10 +279,16 @@ export async function getScanDiscoveryContext(request: Request) {
       },
         { headers: { "Cache-Control": "private, no-store" } });
     }
+    if (params.getAll("discoveryProblemId").length !== 1) throw new DiscoveryContextUnavailable();
     const problemId = params.get("discoveryProblemId") ?? "";
     const context = await loadScanDiscoveryContext(createScanOrchestrationPersistenceClient(), user.id, problemId);
     return Response.json({
       title: context.sourceProblemTitle,
+      discovery: {
+        audience: stringField(context.preview.audience, 120),
+        problem: stringField(context.preview.problem, 800),
+        solutionHypotheses: stringField(context.preview.solutionHypotheses, 800),
+      },
       externalSourceCount: context.externalSnippets.length,
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

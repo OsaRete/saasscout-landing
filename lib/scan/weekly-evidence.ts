@@ -82,6 +82,7 @@ export function groupWeeklyScanEvidence(sources: readonly EditorialSource[]) {
     const matches = groups.filter((group) => group.some((previous) =>
       previous.source.origin === source.origin ||
       previous.source.url === source.url ||
+      (source.document && source.document.id === previous.source.document?.id) ||
       (source.fingerprint && previous.source.fingerprint === source.fingerprint) ||
       sharedPassage(previous, current)
     ));
@@ -97,7 +98,8 @@ export function groupWeeklyScanEvidence(sources: readonly EditorialSource[]) {
   const snippets = groups.map((group) => ({
     title: group.length === 1 ? group[0].source.origin : "Weekly source excerpts",
     content: group.map((source, index) => withoutRepeatedPassages(source, group.slice(0, index))).filter(Boolean).join("\n\n"),
-    sources: group.map(({ source: { id, title, url, excerpt, publishedAt, collectedAt } }) => ({ id, title, url, excerpt, publishedAt, collectedAt })),
+    sources: group.map(({ source: { id, title, url, excerpt, publishedAt, collectedAt, document } }) =>
+      ({ id, title, url, excerpt, publishedAt, collectedAt, ...(document ? { document } : {}) })),
   }));
   // An entire report can also match several shorter excerpts joined together.
   // Merge their attributions before ingestion can drop an identical item.

@@ -53,6 +53,17 @@ test("omits candidates with fabricated IDs, mismatched excerpts, or counterevide
   }
 });
 
+test("context can contradict an observed problem but cannot support the problem claim", () => {
+  const classified = sources.map((source, index) => ({ ...source, evidenceRole: index === 3 ? "context" as const : "problem" as const }));
+  const report = { evidenceId: "discovery-evidence-1", excerpt: reportingExcerpt, relationship: "supports" };
+  const control = { evidenceId: "discovery-evidence-4", excerpt: contraryExcerpt, relationship: "contradicts" };
+  const validate = (citations: unknown[]) => parseDiscoveryAnalysis(
+    JSON.stringify({ summary: "Scoped reconciliation research", problems: [discoveryCandidate({ citations })] }), classified).problems;
+  assert.deepEqual(validate([report, control])[0].research_provenance.citations.map((citation) => citation.relationship),
+    ["supports", "contradicts"]);
+  assert.deepEqual(validate([{ ...control, relationship: "supports" }]), []);
+});
+
 test("fails the provider contract when required content or scores are missing or malformed", () => {
   for (const invalid of [
     { pain_score: undefined }, { revenue_score: "9" }, { opportunity_score: 0 }, { opportunity_score: 101 },

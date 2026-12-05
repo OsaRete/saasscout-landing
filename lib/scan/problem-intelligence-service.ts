@@ -1,4 +1,5 @@
 import { budgetedProviderFetch } from "../spending/provider-budget.ts";
+import { commercialCompletion, commercialModel, DEFAULT_COMMERCIAL_MODEL } from "../spending/commercial-openrouter.ts";
 import "server-only";
 
 import OpenAI from "openai";
@@ -18,16 +19,15 @@ import {
   type ScanQualityDiagnostics,
   type ScanQualityDiagnosticEvidence,
 } from "./quality-diagnostics.ts";
-import { buildAnalyzeEvidencePrompt, type DerivedAnalysisContext } from "./safe-prompt-builders.ts";
+import { problemIntelligenceMessages, PROBLEM_INTELLIGENCE_PROMPT_VERSION, type DerivedAnalysisContext } from "./safe-prompt-builders.ts";
 import {
   calibrateAnalyzeEvidenceConfidence,
   type ScanCalibratedScore,
 } from "./score-calibration.ts";
 
-export const PROBLEM_INTELLIGENCE_PROMPT_VERSION =
-  "scan-analyze-evidence@2" as const;
+export { PROBLEM_INTELLIGENCE_PROMPT_VERSION } from "./safe-prompt-builders.ts";
 
-export const SCAN_MODEL_ID = "openai/gpt-4.1-mini" as const;
+export const SCAN_MODEL_ID = DEFAULT_COMMERCIAL_MODEL;
 
 type ChatClient = Pick<OpenAI["chat"]["completions"], "create">;
 
@@ -105,7 +105,7 @@ function sourceKindForDiagnostics(
 export async function generateProblemIntelligenceModelOutput(
   input: ProblemIntelligenceServiceInput,
 ): Promise<ProblemIntelligenceModelOutput> {
-  const model = input.model ?? SCAN_MODEL_ID;
+  const model = input.model ?? commercialModel();
 
   const client =
     input.client ?? createOpenRouterClient().chat.completions;
@@ -118,32 +118,10 @@ export async function generateProblemIntelligenceModelOutput(
   }
 
   try {
-    const completion = await client.create({
-      model,
-
-      messages: [
-        {
-          role: "system",
-          content:
-            "You analyze evidence and return structured SaaS market intelligence. Return exactly one valid JSON object. Do not use Markdown fences. Do not include explanations, comments, or text outside the JSON object.",
-        },
-        {
-          role: "user",
-          content: buildAnalyzeEvidencePrompt({
-            intent: input.intent,
-            evidence: [...input.evidence],
-            derivedAnalysis: input.derivedAnalysis,
-          }),
-        },
-      ],
-
-      response_format: {
-        type: "json_object",
-      },
-
-      temperature: 0.1,
-      max_tokens: 2400,
+    const messages = problemIntelligenceMessages({
+      intent: input.intent, evidence: [...input.evidence], derivedAnalysis: input.derivedAnalysis,
     });
+    const completion = await client.create(commercialCompletion("scan-problem", messages, model));
 
     const choice = completion.choices[0];
     const content = String(choice?.message?.content ?? "");
@@ -248,7 +226,7 @@ export function problemIntelligenceTechnicalMetadata(
 ): ProblemIntelligenceTechnicalMetadata {
   return Object.freeze({
     promptVersion: PROBLEM_INTELLIGENCE_PROMPT_VERSION,
-    model: input.model ?? SCAN_MODEL_ID,
+    model: input.model ?? commercialModel(),
     validatorVersion: "scan-output-validation@1" as const,
     calibrationVersion: calibration.version,
   });

@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import type { PublicSourceRole } from "../evidence/sources/public-source-relevance.ts";
 
 export type DiscoverySource = {
   title: string;
@@ -10,6 +11,7 @@ export type DiscoverySource = {
   category?: string | null;
   collected_at?: string | null;
   published_at?: string | null;
+  evidence_role?: Exclude<PublicSourceRole, "noise">;
 };
 
 type SupabaseQueryResultBuilder = {

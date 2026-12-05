@@ -5,6 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useParams } from "next/navigation";
 import { supabase } from "../../supabase";
+import { categoryAssessmentForTitle } from "@/lib/scan/category-card";
+import type { ScanResearch } from "@/lib/scan/research-provenance";
 
 type Opportunity = {
   id: string;
@@ -38,6 +40,7 @@ type EvidenceAnalysis = {
   workflow_problems: string | null;
   willingness_to_pay_signals: string | null;
   opportunity_angles: string | null;
+  research_provenance?: ScanResearch | null;
 
 };
 
@@ -278,24 +281,16 @@ export default function OpportunityPage() {
     );
   }
 
-  const mvpFeatures = splitByComma(opportunity.mvp);
-  const roadmapItems = splitRoadmap(opportunity.mvp_roadmap);
-
-  const validationQuestions =
-    splitByPipe(opportunity.validation_questions).length > 0
-      ? splitByPipe(opportunity.validation_questions)
-      : [
-          "How are you solving this problem today?",
-          "How often does this problem happen?",
-          "What happens if you do not solve it?",
-          "Have you paid for a tool or service to solve this before?",
-          `Would you pay ${opportunity.pricing} for this?`,
-        ];
-
-  const acquisitionChannels =
-    splitByComma(opportunity.acquisition_channels).length > 0
-      ? splitByComma(opportunity.acquisition_channels)
-      : ["Reddit communities", "LinkedIn outreach", "Niche communities"];
+  const solution = evidenceAnalysis?.research_provenance?.solution;
+  const category = categoryAssessmentForTitle(solution, opportunity.title);
+  const mvpFeatures = category ? [category.rationale.text] : splitByComma(opportunity.mvp);
+  const roadmapItems = category
+    ? [...category.limitations, ...category.prerequisites].map(({ text }) => text)
+    : splitRoadmap(opportunity.mvp_roadmap);
+  const validationQuestions = category && solution
+    ? category.category === solution.recommendedCategory ? [solution.nextValidationAction.text] : []
+    : splitByPipe(opportunity.validation_questions);
+  const acquisitionChannels = category ? [] : splitByComma(opportunity.acquisition_channels);
 
   const evidencePainPoints = splitByPipe(evidenceAnalysis?.pain_points);
   const repeatedPatterns = splitByPipe(evidenceAnalysis?.repeated_patterns);
@@ -371,9 +366,9 @@ export default function OpportunityPage() {
               </p>
 
               <div className="mt-6 flex flex-wrap gap-3">
-                <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-200">
+                {!category && opportunity.difficulty && <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-200">
                   {opportunity.difficulty} difficulty
-                </span>
+                </span>}
 
                 <span className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-gray-300">
                   {opportunity.pricing}
@@ -403,37 +398,28 @@ export default function OpportunityPage() {
               </p>
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
-              <h2 className="text-2xl font-bold">MVP Roadmap</h2>
+            {roadmapItems.length > 0 && <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
+              <h2 className="text-2xl font-bold">{category ? "Constraints and prerequisites" : "MVP Roadmap"}</h2>
 
               <div className="mt-6 space-y-4">
-                {(roadmapItems.length > 0
-                  ? roadmapItems
-                  : [
-                      "Validate the pain with 5–10 potential customers.",
-                      `Build the core workflow around: ${mvpFeatures
-                        .slice(0, 3)
-                        .join(", ")}.`,
-                      "Launch a small paid beta and measure willingness to pay.",
-                    ]
-                ).map((step, index) => (
+                {roadmapItems.map((step, index) => (
                   <div
                     key={index}
                     className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
                   >
-                    <h3 className="font-semibold text-violet-200">
+                    {!category && <h3 className="font-semibold text-violet-200">
                       Phase {index + 1}
-                    </h3>
+                    </h3>}
                     <p className="mt-2 text-sm leading-relaxed text-gray-400">
                       {step}
                     </p>
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
             <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
-              <h2 className="text-2xl font-bold">Suggested MVP Features</h2>
+              <h2 className="text-2xl font-bold">{category ? "Proposed mechanism" : "Suggested MVP Features"}</h2>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 {mvpFeatures.map((feature) => (
@@ -447,8 +433,16 @@ export default function OpportunityPage() {
               </div>
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
-              <h2 className="text-2xl font-bold">Validation Questions</h2>
+            {category && category.advantages.length > 0 && (
+              <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
+                <h2 className="text-2xl font-bold">Potential advantages</h2>
+                <ul className="mt-5 space-y-3 text-gray-300">
+                  {category.advantages.map(({ text }, index) => <li key={index}>{text}</li>)}
+                </ul>
+              </div>
+            )}
+            {validationQuestions.length > 0 && <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
+              <h2 className="text-2xl font-bold">{category ? "Next validation experiment" : "Validation Questions"}</h2>
 
               <div className="mt-5 space-y-3">
                 {validationQuestions.map((question) => (
@@ -460,16 +454,16 @@ export default function OpportunityPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
-            <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
+            {(!category || opportunity.landing_page_idea) && <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
               <h2 className="text-2xl font-bold">Landing Page Idea</h2>
 
               <p className="mt-4 leading-relaxed text-gray-400">
                 {opportunity.landing_page_idea ||
                   `Position this product around a direct outcome for ${opportunity.customer}. Lead with the pain and offer a simple beta CTA.`}
               </p>
-            </div>
+            </div>}
 
             {evidenceAnalysis && (
               <div className="rounded-3xl border border-green-500/20 bg-green-500/10 p-7">
@@ -553,16 +547,16 @@ export default function OpportunityPage() {
             </div>
 
             <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
-              <h3 className="text-xl font-bold">Pricing Angle</h3>
+              <h3 className="text-xl font-bold">{category ? "Reported commercial signals" : "Pricing Angle"}</h3>
               <p className="mt-4 text-3xl font-bold text-violet-300">
                 {opportunity.pricing}
               </p>
-              <p className="mt-3 text-sm text-gray-500">
+              {!category && <p className="mt-3 text-sm text-gray-500">
                 Use this as an early pricing hypothesis.
-              </p>
+              </p>}
             </div>
 
-            <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
+            {acquisitionChannels.length > 0 && <div className="rounded-3xl border border-white/10 bg-[#0B1020] p-7">
               <h3 className="text-xl font-bold">Acquisition Channels</h3>
 
               <div className="mt-5 space-y-3">
@@ -575,7 +569,7 @@ export default function OpportunityPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </div>}
 
             {evidenceAnalysis && (
               <div className="rounded-3xl border border-green-500/30 bg-green-500/10 p-7">

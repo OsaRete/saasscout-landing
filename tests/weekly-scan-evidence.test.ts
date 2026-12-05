@@ -34,7 +34,10 @@ test("Weekly Scan groups the BETA-06A syndication case and preserves original so
   assert.equal(research?.weeklyOpportunity, fixtureReference);
   assert.deepEqual(research?.evidence.map(({ evidenceId }) => evidenceId), allowedEvidenceIds);
   assert.deepEqual(research?.evidence[0].weeklySources?.map(({ excerpt }) => excerpt), [originalReport, syndicatedReport]);
-  const expectedSources = fixture.edition!.sources.map(({ id, title, url, excerpt, publishedAt, collectedAt }) => ({ id, title, url, excerpt, publishedAt, collectedAt }));
+  const expectedSources = fixture.edition!.sources.map(({ id, title, url, excerpt, publishedAt, collectedAt }) => ({
+    id, title, url, excerpt, publishedAt, collectedAt,
+    stance: fixture.edition!.opportunities[0].observations.find(({ sourceId }) => sourceId === id)?.stance,
+  }));
   assert.deepEqual(research?.evidence.flatMap(({ weeklySources }) => weeklySources ?? []), expectedSources);
   for (const prompt of fixture.prompts) {
     assert.equal(prompt.split(incident).length - 1, 1);
@@ -119,6 +122,14 @@ test("Weekly Scan rejects synthetic, forged, unauthorized and unpublished refere
   assert.equal((await submit()).status, 422);
   assert.equal((await submit({ weeklyOpportunity: fixtureReference, intent: {}, externalSourceCount: 3 })).status, 400);
   assert.equal((await preview("invalid")).status, 404);
+  assert.equal((await getScanDiscoveryContext(new Request(
+    url + "?" + new URLSearchParams([["weeklyOpportunity", fixtureReference], ["weeklyOpportunity", fixtureReference]]),
+    { headers: auth },
+  ))).status, 404);
+  assert.equal((await getScanDiscoveryContext(new Request(
+    url + "?" + new URLSearchParams({ weeklyOpportunity: fixtureReference, discoveryProblemId: "untrusted" }),
+    { headers: auth },
+  ))).status, 404);
   const forged = fixtureReference.replace("invoice-reconciliation", "access-review-evidence");
   assert.equal((await preview(forged)).status, 404);
   assert.equal((await submit({ weeklyOpportunity: forged, intent: {} })).status, 404);
