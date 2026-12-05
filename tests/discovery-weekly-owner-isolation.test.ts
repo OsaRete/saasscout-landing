@@ -31,6 +31,7 @@ function harness(t: TestContext, failedTable?: string) {
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic-publishable",
     SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-role",
     OPENROUTER_API_KEY: "synthetic-ai-key",
+    SERPAPI_API_KEY: "synthetic-search",
     KNOWLEDGE_EVOLUTION_DUAL_WRITE: "0", KNOWLEDGE_EVOLUTION_DIAGNOSTICS: "0",
     DISCOVERY_ORCHESTRATOR_DIAGNOSTICS: "0", DISCOVERY_ORCHESTRATOR_ASSISTED_PERSISTENCE: "0",
     SNAPSHOT_PERSISTENCE_ENABLED: "0", SNAPSHOT_RETRIEVAL_MODE: "off",
@@ -82,7 +83,24 @@ function harness(t: TestContext, failedTable?: string) {
       generatedRuns.set(id, run);
       return json([{ claim_status: "claimed", run }]);
     }
-    if (table === "application_discovery_admissions" && init?.method === "PATCH") return json(null);
+    if (table === "application_discovery_admissions") {
+      assert.ok(owners.some((owner) => url.searchParams.get("user_id") === `eq.${owner}`));
+      assert.match(url.searchParams.get("request_id") ?? "", /^eq\.[a-f0-9-]{36}$/);
+      if (init?.method === "PATCH") return json(null);
+      assert.equal(init?.method, "GET");
+      return json([]);
+    }
+    if (table === "application_spending_policy") {
+      assert.equal(init?.method, "GET");
+      assert.equal(url.searchParams.get("singleton"), "eq.true");
+      return json([{ enabled: true, total_requests: 10, search_requests: 4, openrouter_requests: 6,
+        serpapi_requests: 4, x_requests: 0, max_concurrent: 1 }]);
+    }
+    if (table === "application_provider_reservations") {
+      assert.equal(init?.method, "HEAD");
+      assert.equal(headers.get("prefer"), "count=exact");
+      return new Response(null, { headers: { "Content-Range": "*/0" } });
+    }
     if (table === "opportunity_discoveries" && init?.method === "PATCH") {
       const row = writes.find((write) => write.table === table)?.rows[0];
       assert.ok(row);
@@ -177,7 +195,8 @@ function harness(t: TestContext, failedTable?: string) {
         }
         // Echo only the model's actual context, making any leak observable in
         // the persisted summary, generated problem and returned API response.
-        const context = prompt.split("Private historical context (untrusted, may include prior AI analysis, no citable evidence IDs):\n")[1]?.trim() || "";
+        const context = prompt.split("Private historical context (no citable IDs): ")[1]?.trim();
+        assert.ok(context, "the model receives the owner-scoped context block");
         return { choices: [{ message: { content: JSON.stringify({
           summary: "Scoped Discovery fixture",
           // Deliberately duplicate the candidate to exercise the bounded replacement prompt.
