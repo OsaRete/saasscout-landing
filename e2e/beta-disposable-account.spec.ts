@@ -59,8 +59,15 @@ test("disposable Auth, profiles and saved opportunities across two browser ident
     const first = await desktop.newPage();
     await first.goto(`${app}/login`);
     await first.getByRole("link", { name: /create one/i }).click();
+    await first.waitForURL(`${app}/register`, { waitUntil: "load" });
     await expect(first.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    const signupResponse = first.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.origin === auth && url.pathname === "/auth/v1/signup" && response.request().method() === "POST";
+    });
     await credentials(first, email, "Create account");
+    expect((await signupResponse).ok()).toBe(true);
+    await expect(first).toHaveURL(`${app}/dashboard`);
     await expect(first.getByRole("heading", { name: dashboard })).toBeVisible();
     await expect(first.getByText("No saved ideas yet")).toBeVisible();
 

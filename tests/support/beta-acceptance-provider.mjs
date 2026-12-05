@@ -5,6 +5,7 @@ import { SCAN_REVIEW_FIRST_PASSAGE, SCAN_REVIEW_SECOND_PASSAGE, SCAN_REVIEW_OUTS
 import { createScanArtifactFixtureDependencies } from "../scan-artifact-fixture.ts";
 
 let discoveryRuns = 0;
+let searchRuns = 0;
 let scanFailureAttempts = 0;
 const fixture = createScanArtifactFixtureDependencies();
 export async function mockAcceptanceProvider(url, init) {
@@ -14,7 +15,7 @@ export async function mockAcceptanceProvider(url, init) {
     if (url.searchParams.get("q").includes("Fixture source failure")) {
       return Response.json({ error: "PRIVATE_SYNTHETIC_UPSTREAM_ERROR" }, { status: 502 });
     }
-    return Response.json({ organic_results: [
+    return Response.json({ search_metadata: { id: (++searchRuns).toString(16).padStart(24, "0"), status: "Success" }, organic_results: [
       { title: "Disposable operator report", link: "https://example.test/reporting", snippet: reportingExcerpt },
       { title: "Disposable syndicated copy", link: "https://example.net/reporting", snippet: reportingExcerpt },
       { title: "Disposable coordinator report", link: "https://example.org/coordination", snippet: secondExcerpt },

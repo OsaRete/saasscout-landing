@@ -1,5 +1,5 @@
 export const reportingExcerpt = "Agency operators report manually copying monthly invoice data across two spreadsheets.";
-export const secondExcerpt = "A project coordinator spent two hours reconciling duplicate invoice lines before sending the report.";
+export const secondExcerpt = "Our project coordinator spent two hours reconciling duplicate invoice lines before sending the report.";
 export const contraryExcerpt = "Agencies that use a shared ledger say their monthly invoices require no spreadsheet reconciliation.";
 
 export function discoveryCandidate(overrides: Record<string, unknown> = {}) {
