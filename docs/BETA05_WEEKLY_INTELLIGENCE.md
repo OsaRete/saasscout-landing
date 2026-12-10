@@ -49,16 +49,73 @@ All extracts below use fictional fixture content.
 | Phase | UTC cron | Bahia target | Contract |
 | --- | --- | --- | --- |
 | Prepare | `0 7 * * 1` | Monday 04:00 | Acquire the global system-period claim and prepare the edition when scheduled generation and spending are enabled. |
-| Publish | `0 9 * * 1` | Monday 06:00 | Expose a ready edition atomically when publication is enabled. This path performs no research. |
-| Reconcile | `0 10 * * 1` | Monday 07:00 | Publish a ready edition, otherwise consider bounded preparation recovery when enabled. An eligible recovery can publish in the same invocation. |
+| Publish | `0 9 * * 1` | Monday 06:00 | Expose a ready edition atomically after owner review when publication is enabled. This path performs no research. |
+| Reconcile | `0 10 * * 1` | Monday 07:00 | Publish an already approved edition or consider bounded preparation recovery when enabled. A recovered draft waits for review. |
 
 `America/Bahia` defines the week and dates in the application and database. The cron uses UTC. Verify all three UTC offsets against timezone data during hosted acceptance. The endpoint uses Vercel's `Authorization: Bearer <CRON_SECRET>` contract and a fixed-time comparison. HEAD and other mutation methods cannot start Weekly. The route rejects arbitrary parameters and founder IDs. Use a dedicated secret, keep it deployment-only, and verify the schedule's protection/production domain behavior from Vercel logs. [Vercel Cron setup and authentication](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs)
 
 Vercel currently documents 100 Cron Jobs per project on all plans. Hobby provides hour-level precision and at most one invocation per day per job. The three distinct weekly schedules fit that documented frequency. Hobby's normal publication invocation would be between 06:00 and 06:59 Bahia time and its recovery invocation between 07:00 and 07:59, with processing time added in the recovery case. Pro and Enterprise document minute-level precision. No plan supplies an unconditional 06:00 delivery guarantee. The route uses at most 180 seconds per invocation and a separate five-minute database lease. Verify the actual project subscription, Fluid Compute, the route duration allowance, Cron availability, alias protection and Cron routing at hosted acceptance. No SaaSScout hosted configuration was accessed. [Cron plan limits](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing) and [Function duration limits](https://vercel.com/docs/functions/configuring-functions/duration)
 
-A missing row means preparation has yet to claim that period. The processing row carries the claim and fencing attempt. An expired lease is recovered only before noon Bahia time on Monday for that period and only when there was no provider charge. The next authorized cycle can close an expired prior-period claim. At most two attempts are possible and the database policy can lower that ceiling. An ambiguous external result is charged and remains unresolved for concurrency purposes. It cannot be retried automatically. A complete successful transport can settle concurrency. One structurally invalid success response can trigger one model replacement over the identical sources, subject to a new budget debit. A second invalid result withholds publication. Missing configuration or disabled spending fails before a claim. Failed or withheld editions never become reader-visible.
+A missing row means preparation has yet to claim that period. The processing row carries the claim and fencing attempt. An expired lease is recovered only before noon Bahia time on Monday for that period and only when there was no provider charge. The next authorized cycle can close an expired prior-period claim. At most two attempts are possible and the database policy can lower that ceiling. An ambiguous external result is charged and remains unresolved for concurrency purposes. It cannot be retried automatically. A complete successful transport can settle concurrency. One structurally invalid success response can trigger one model replacement over the identical sources, subject to a new budget debit. A second invalid result withholds publication. Missing configuration or disabled spending fails before a claim. Failed or withheld editions never become reader-visible. A ready edition still needs owner approval. The scheduler holds synthetic editions and editions without an evidence-supported opportunity.
 
 For operations, trusted automation can call `/api/cron?phase=status` with the deployment's scheduler credential. It returns the current period, claim state and attempt, bounded failure, last publication, next target, Weekly limits and unresolved Weekly reservation count. Check Vercel invocation logs for missed or rejected runs. On authentication failure, reconcile the deployment and secret then retest the status phase. On configuration or budget failure, confirm approved values and the ledger. On source, model or quality failures, keep the previous edition visible and review within the scheduled recovery policy. When paid outcomes are ambiguous, reconcile against provider records before settling the corresponding exact reservation using the privileged database operation after explicit operator approval. Do not retry paid work or reset charged budgets. When the database is unavailable, restore connectivity and use the status and reconciliation phases after confirming the current period and claim. An approved operational delivery of the trusted reconcile request passes the same lease, time, flag and spending checks. It cannot override an existing publication.
+
+### Approve an exact edition
+
+Use a private database owner session to read the ready edition and calculate
+the review digest alongside the content.
+
+```sql
+SELECT id, period, attempt, research_start, research_end,
+       encode(sha256(convert_to(content::text, 'UTF8')), 'hex') AS review_digest,
+       content
+FROM public.weekly_editorial_editions
+WHERE state = 'ready'
+ORDER BY period DESC
+LIMIT 1;
+```
+
+Review the original publications, exact excerpts and timestamps, independent
+origins, available counterevidence, uncertainty, and proposed founder actions.
+Withhold the edition if the evidence cannot support an opportunity or either
+handoff. After the owner approves that exact edition, set psql variables
+`reviewed_edition` and `reviewed_digest` to the values reviewed. In the same
+private owner connection, record the approval with the SQL below.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('weekly_editorial_approval', 0));
+INSERT INTO public.operational_events
+  (workflow, event_type, status, user_id, request_id, safe_metadata)
+SELECT 'weekly_intelligence', 'editorial_approved', 'completed',
+       a.user_id, e.id::text, jsonb_build_object('attempt', e.attempt)
+FROM public.weekly_editorial_editions e
+JOIN public.application_user_access a ON a.owner_administrator
+  AND public.application_beta_member(a.user_id)
+WHERE current_user IN ('postgres', 'supabase_admin')
+  AND e.id = :'reviewed_edition'::uuid AND e.state = 'ready'
+  AND encode(sha256(convert_to(e.content::text, 'UTF8')), 'hex') = :'reviewed_digest'
+  AND coalesce(e.content -> 'synthetic', 'false'::jsonb) = 'false'::jsonb
+  AND jsonb_typeof(e.content -> 'opportunities') = 'array'
+  AND e.content #> '{opportunities,0}' IS NOT NULL
+  AND (SELECT count(*) FROM public.application_user_access
+       WHERE owner_administrator AND public.application_beta_member(user_id)) = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM public.operational_events o
+    WHERE o.workflow = 'weekly_intelligence' AND o.event_type = 'editorial_approved'
+      AND o.status = 'completed' AND o.user_id IS NOT NULL AND o.request_id = e.id::text
+      AND o.safe_metadata @> jsonb_build_object('attempt', e.attempt)
+  )
+RETURNING request_id, created_at;
+COMMIT;
+```
+
+The scheduled publish and reconcile phases require this event for the current
+ready edition and attempt. The edition can publish after its target through a
+secret-authenticated publish invocation during that edition's Bahia week. If
+review finishes after the scheduled invocations, the operator can invoke that
+phase manually. Keep the publication setting disabled when publication must
+pause. Verify the reader and archive after release.
 
 ## Spending envelope
 

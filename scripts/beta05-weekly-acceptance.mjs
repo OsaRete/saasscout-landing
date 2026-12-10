@@ -229,6 +229,10 @@ try {
   clock("2026-11-30T08:59:59Z");
   assert.notEqual((await (await callCron("publish")).json()).publication, "published");
   clock("2026-11-30T09:00:00Z");
+  assert.equal((await (await callCron("publish")).json()).publication, "editorial_review_required");
+  assert.equal(state("2026-11-30"), "ready:1");
+  sql(`INSERT INTO public.operational_events (workflow,event_type,status,user_id,request_id,safe_metadata)
+    VALUES ('weekly_intelligence','editorial_approved','completed','${owner.id}','${editionId}','{"attempt":1}')`);
   const deliveries = await Promise.all([callCron("publish"), callCron("publish")]);
   assert.deepEqual((await Promise.all(deliveries.map((response) => response.json()))).map((result) => result.publication).sort(), ["no_ready_edition", "published"]);
   assert.equal(state("2026-11-30"), "published:1");

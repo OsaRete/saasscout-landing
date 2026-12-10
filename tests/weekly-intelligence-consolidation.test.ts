@@ -25,7 +25,8 @@ test("dashboard uses the canonical reader rather than private history", () => {
 
 test("central editorial generation reads only its published history and approved public sources", () => {
   const generation = read("lib/weekly-editorial/generation.ts");
-  assert.deepEqual([...generation.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
+  const research = generation.replace(/export async function publishWeeklyEdition[\s\S]*?(?=export async function weeklyOperationalStatus)/, "");
+  assert.deepEqual([...research.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
     ["weekly_editorial_editions", "weekly_editorial_editions", "weekly_editorial_editions", "application_provider_reservations", "application_spending_policy"]);
   assert.match(generation, /eq\("period", calendar.previous\)\.eq\("state", "published"\)/);
   assert.match(generation, /createWeeklySerpApiProvider/);
