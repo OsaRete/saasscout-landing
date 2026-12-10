@@ -25,8 +25,7 @@ test("dashboard uses the canonical reader rather than private history", () => {
 
 test("central editorial generation reads only its published history and approved public sources", () => {
   const generation = read("lib/weekly-editorial/generation.ts");
-  const research = generation.replace(/export async function publishWeeklyEdition[\s\S]*?(?=export async function weeklyOperationalStatus)/, "");
-  assert.deepEqual([...research.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
+  assert.deepEqual([...generation.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
     ["weekly_editorial_editions", "weekly_editorial_editions", "weekly_editorial_editions", "application_provider_reservations", "application_spending_policy"]);
   assert.match(generation, /eq\("period", calendar.previous\)\.eq\("state", "published"\)/);
   assert.match(generation, /createWeeklySerpApiProvider/);
@@ -71,6 +70,9 @@ test("scheduler calls the system service and report HTTP stays read-only", () =>
   assert.match(reader, /await requireUser\(req\)[\s\S]*readWeeklyEditions\(req, editionId\)/);
   assert.doesNotMatch(reader, /export async function POST|prepareWeeklyEdition|publishWeeklyEdition/);
   assert.match(scheduler, /await prepareWeeklyEdition\(db,/);
+  assert.match(scheduler, /const mayPublish = phase !== "prepare" && publicationEnabled/);
+  assert.equal([...scheduler.matchAll(/await publishWeeklyEdition\(db,/g)].length, 1);
+  assert.match(read("lib/weekly-editorial/generation.ts"), /rpc\(db, "weekly_editorial_publish"/);
   assert.doesNotMatch(scheduler, /runWeeklyGenerationForUser|weekly_reports|weekly_niches/);
 });
 

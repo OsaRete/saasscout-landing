@@ -3,7 +3,7 @@ import test from "node:test";
 import { weeklyCalendar } from "../lib/weekly-editorial/period.ts";
 import { isWeeklyPeriod, parseWeeklyOpportunityRef, type EditorialSource, type PublishedEdition } from "../lib/weekly-editorial/contract.ts";
 import { buildEditorialContent, validateEditorialOutput, WeeklyQualityError } from "../lib/weekly-editorial/quality.ts";
-import { isEditorialSourceRelevant, normalizeEditorialSource, prepareWeeklyEdition, publishWeeklyEdition, weeklyResearchPlan } from "../lib/weekly-editorial/generation.ts";
+import { isEditorialSourceRelevant, normalizeEditorialSource, prepareWeeklyEdition, weeklyResearchPlan } from "../lib/weekly-editorial/generation.ts";
 import { publicSourceRole } from "../lib/evidence/sources/public-source-relevance.ts";
 
 const claim = { id: "00000000-0000-4000-8000-000000000011", attempt: 1, period: "2026-11-30",
@@ -35,57 +35,6 @@ test("Bahia Monday period changes at local midnight, preparation at 04:00, publi
   assert.equal(at("2026-11-30T09:00:00Z").publicationDue, true);
   assert.equal(at("2026-11-30T15:00:00Z").canPrepare, false);
   assert.equal(at("2027-01-01T03:00:00Z").next, "2027-01-04");
-});
-
-test("Weekly dispatches publication only for a due, eligible edition approved for its exact attempt", async () => {
-  const due = new Date("2026-11-30T09:00:00Z");
-  const content = buildEditorialContent({ sources, report: validate(candidate()), previous: null, researchKey: "fixture" });
-  let edition = { id: claim.id, attempt: 2, content };
-  let approvedAttempt: number | null = 1;
-  let calls = 0;
-  const queries: Record<string, unknown> = {};
-  const db = {
-    from(table: string) {
-      const filters: Record<string, unknown> = {};
-      queries[table] = filters;
-      return {
-        select() { return this; },
-        limit() { return this; },
-        not(column: string, operator: string, value: unknown) { filters[column] = { operator, value }; return this; },
-        eq(column: string, value: unknown) { filters[column] = value; return this; },
-        contains(column: string, value: { attempt: number }) { filters[column] = value; return this; },
-        async maybeSingle() {
-          if (table === "weekly_editorial_editions") return { data: edition, error: null };
-          const matched = approvedAttempt === (filters.safe_metadata as { attempt: number })?.attempt;
-          return { data: matched ? { id: "approval" } : null, error: null };
-        },
-      };
-    },
-    async rpc(name: string, args: Record<string, unknown>) {
-      calls++;
-      assert.equal(name, "weekly_editorial_publish");
-      assert.deepEqual(args, { p_now: due.toISOString() });
-      return { data: edition.id, error: null };
-    },
-  } as unknown as Parameters<typeof publishWeeklyEdition>[0];
-
-  assert.equal(await publishWeeklyEdition(db, new Date(due.getTime() - 1)), "no_ready_edition");
-  assert.deepEqual(queries, {});
-  assert.equal(await publishWeeklyEdition(db, due), "editorial_review_required");
-  assert.equal(calls, 0);
-  assert.deepEqual(queries.weekly_editorial_editions, { period: claim.period, state: "ready" });
-  assert.deepEqual(queries.operational_events, { workflow: "weekly_intelligence", event_type: "editorial_approved",
-    status: "completed", request_id: claim.id, user_id: { operator: "is", value: null }, safe_metadata: { attempt: 2 } });
-
-  approvedAttempt = 2;
-  edition = { ...edition, content: { ...content, opportunities: [] } };
-  assert.equal(await publishWeeklyEdition(db, due), "edition_ineligible");
-  edition = { ...edition, content: { ...content, synthetic: true } };
-  assert.equal(await publishWeeklyEdition(db, due), "edition_ineligible");
-  assert.equal(calls, 0);
-  edition = { ...edition, content };
-  assert.equal(await publishWeeklyEdition(db, due), "published");
-  assert.equal(calls, 1);
 });
 
 test("private, unapproved, unsafe and out-of-window source candidates are discarded", () => {

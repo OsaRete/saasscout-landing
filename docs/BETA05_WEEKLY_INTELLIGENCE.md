@@ -88,7 +88,8 @@ SELECT pg_advisory_xact_lock(hashtextextended('weekly_editorial_approval', 0));
 INSERT INTO public.operational_events
   (workflow, event_type, status, user_id, request_id, safe_metadata)
 SELECT 'weekly_intelligence', 'editorial_approved', 'completed',
-       a.user_id, e.id::text, jsonb_build_object('attempt', e.attempt)
+       a.user_id, e.id::text,
+       jsonb_build_object('attempt', e.attempt, 'contentSha256', :'reviewed_digest')
 FROM public.weekly_editorial_editions e
 JOIN public.application_user_access a ON a.owner_administrator
   AND public.application_beta_member(a.user_id)
@@ -104,14 +105,18 @@ WHERE current_user IN ('postgres', 'supabase_admin')
     SELECT 1 FROM public.operational_events o
     WHERE o.workflow = 'weekly_intelligence' AND o.event_type = 'editorial_approved'
       AND o.status = 'completed' AND o.user_id IS NOT NULL AND o.request_id = e.id::text
-      AND o.safe_metadata @> jsonb_build_object('attempt', e.attempt)
+      AND o.safe_metadata = jsonb_build_object('attempt', e.attempt, 'contentSha256', :'reviewed_digest')
   )
 RETURNING request_id, created_at;
 COMMIT;
 ```
 
-The scheduled publish and reconcile phases require this event for the current
-ready edition and attempt. The edition can publish after its target through a
+Migration `20261210151130_weekly_editorial_approval_authority` restricts
+these approval events to the database owner and requires an eligible
+application owner. The publication RPC checks the approval, attempt, and
+reviewed content digest in the same update that publishes the edition.
+The scheduled publish and reconcile phases use this RPC. The edition can publish
+after its target through a
 secret-authenticated publish invocation during that edition's Bahia week. If
 review finishes after the scheduled invocations, the operator can invoke that
 phase manually. Keep the publication setting disabled when publication must

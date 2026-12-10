@@ -242,27 +242,6 @@ export async function prepareWeeklyEdition(db: Db, now: () => Date, transport: t
 }
 
 export async function publishWeeklyEdition(db: Db, now: Date) {
-  const calendar = weeklyCalendar(now);
-  if (!calendar.publicationDue) return "no_ready_edition";
-
-  const { data: edition, error: editionError } = await db.from("weekly_editorial_editions")
-    .select("id,attempt,content").eq("period", calendar.period).eq("state", "ready").maybeSingle();
-  if (editionError) throw new WeeklyStorageError();
-  if (!edition) return "no_ready_edition";
-  const content = edition.content;
-  if (content?.synthetic === true || !Array.isArray(content?.opportunities) || !content.opportunities.length) {
-    return "edition_ineligible";
-  }
-
-  // A ready edition's ID and fenced attempt identify immutable content.
-  const { data: approval, error: approvalError } = await db.from("operational_events")
-    .select("id").eq("workflow", "weekly_intelligence").eq("event_type", "editorial_approved")
-    .eq("status", "completed").eq("request_id", edition.id).not("user_id", "is", null)
-    .contains("safe_metadata", { attempt: edition.attempt })
-    .limit(1).maybeSingle();
-  if (approvalError) throw new WeeklyStorageError();
-  if (!approval) return "editorial_review_required";
-
   return await rpc(db, "weekly_editorial_publish", { p_now: now.toISOString() }) ? "published" : "no_ready_edition";
 }
 
