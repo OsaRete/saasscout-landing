@@ -28,7 +28,7 @@ for (const [container, port] of [[db, "5432/tcp"], [`supabase_kong_${project}`, 
   assert.ok(record.NetworkSettings.Ports[port].some((binding) => binding.HostPort === (container === db ? "57522" : "57521")));
 }
 const sql = (input) => execFileSync("docker", ["exec", "-i", db, "psql", "-XqAt", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], { input, encoding: "utf8" }).trim();
-assert.equal(sql("SELECT count(*) || ':' || max(version) FROM supabase_migrations.schema_migrations"), "61:20261128170349");
+assert.equal(sql("SELECT count(*) || ':' || max(version) FROM supabase_migrations.schema_migrations"), "62:20261210151130");
 assert.equal(sql("SELECT count(*) FROM public.weekly_editorial_editions"), "0");
 const stamp = join(fixture, "clock");
 const mode = join(fixture, "mode");
@@ -72,7 +72,7 @@ async function founder() {
 }
 
 const baselineSurvey = readFileSync("tests/support/beta04-validation-upgrade.sql", "utf8")
-  .replace(") <> 56", ") <> 61").replace("20261127180000", "20261128170349")
+  .replace(") <> 56", ") <> 62").replace("20261127180000", "20261210151130")
   .replace("Synthetic manual review.", "SYNTHETIC_PRIVATE_SURVEY");
 sql(baselineSurvey);
 
@@ -229,6 +229,12 @@ try {
   clock("2026-11-30T08:59:59Z");
   assert.notEqual((await (await callCron("publish")).json()).publication, "published");
   clock("2026-11-30T09:00:00Z");
+  assert.equal((await (await callCron("publish")).json()).publication, "no_ready_edition");
+  assert.equal(state("2026-11-30"), "ready:1");
+  sql(`INSERT INTO public.operational_events (workflow,event_type,status,user_id,request_id,safe_metadata)
+    SELECT 'weekly_intelligence','editorial_approved','completed','${owner.id}',id::text,
+      jsonb_build_object('attempt', attempt, 'contentSha256', encode(sha256(convert_to(content::text, 'UTF8')), 'hex'))
+    FROM public.weekly_editorial_editions WHERE id='${editionId}'`);
   const deliveries = await Promise.all([callCron("publish"), callCron("publish")]);
   assert.deepEqual((await Promise.all(deliveries.map((response) => response.json()))).map((result) => result.publication).sort(), ["no_ready_edition", "published"]);
   assert.equal(state("2026-11-30"), "published:1");

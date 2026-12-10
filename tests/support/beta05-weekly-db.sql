@@ -7,6 +7,7 @@ DECLARE
   edition uuid;
   second uuid;
   retry_count integer;
+  editor constant uuid := 'f5050000-0000-4000-8000-000000000098';
   founder constant uuid := 'f5050000-0000-4000-8000-000000000099';
   month_start constant timestamptz := date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
   period_time constant timestamptz := '2031-01-06T07:05:00Z';
@@ -57,8 +58,20 @@ BEGIN
     NOT EXISTS (SELECT 1 FROM public.application_provider_reservations WHERE weekly_edition_id=edition AND user_id IS NULL AND dispatched_at IS NOT NULL AND finished_at IS NULL)
   THEN RAISE EXCEPTION 'Charged stale work was reclaimed or settled'; END IF;
   SELECT id INTO second FROM public.weekly_editorial_claim(period_time + interval '7 days');
-  IF second IS NULL OR NOT public.weekly_editorial_complete(second,1,'{"version":1}'::jsonb,NULL) OR
-    public.weekly_editorial_publish(period_time + interval '7 days 1 hour') IS NOT NULL OR
+  IF second IS NULL OR NOT public.weekly_editorial_complete(second,1,
+    '{"version":1,"opportunities":[{"key":"invoice-reconciliation"}]}'::jsonb,NULL)
+  THEN RAISE EXCEPTION 'Expected a ready edition'; END IF;
+  IF to_regprocedure('public.guard_weekly_editorial_approval()') IS NOT NULL THEN
+    INSERT INTO auth.users (id,email,aud,role,email_confirmed_at)
+      VALUES (editor,'beta05-editor@example.test','authenticated','authenticated',now());
+    INSERT INTO public.application_user_access (user_id,access_role,owner_administrator)
+      VALUES (editor,'beta_member',true);
+    INSERT INTO public.operational_events (workflow,event_type,status,user_id,request_id,safe_metadata)
+      SELECT 'weekly_intelligence','editorial_approved','completed',editor,id::text,
+        jsonb_build_object('attempt',attempt,'contentSha256',encode(sha256(convert_to(content::text,'UTF8')),'hex'))
+      FROM public.weekly_editorial_editions WHERE id=second;
+  END IF;
+  IF public.weekly_editorial_publish(period_time + interval '7 days 1 hour') IS NOT NULL OR
     public.weekly_editorial_publish(period_time + interval '7 days 2 hours') IS DISTINCT FROM second OR
     public.weekly_editorial_publish(period_time + interval '7 days 3 hours') IS NOT NULL OR
     public.weekly_editorial_complete(second,1,NULL,'quality')

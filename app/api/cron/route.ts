@@ -35,10 +35,9 @@ export async function GET(req: Request) {
     const mayPublish = phase !== "prepare" && publicationEnabled && weeklyCalendar(now).publicationDue;
     if (!mayPrepare && !mayPublish) return Response.json({ code: "weekly_schedule_disabled_or_outside_window" }, { headers });
     const db = createSupabaseAdminClient();
-    // Reconciliation publishes a ready edition before considering recovery.
-    let publication = mayPublish ? await publishWeeklyEdition(db, now) : "disabled_or_not_due";
+    // Reconciliation may publish an already approved edition before considering recovery.
+    const publication = mayPublish ? await publishWeeklyEdition(db, now) : "disabled_or_not_due";
     const preparation = mayPrepare && publication !== "published" ? await prepareWeeklyEdition(db, () => new Date()) : "skipped";
-    if (mayPublish && preparation === "ready") publication = await publishWeeklyEdition(db, new Date());
     console.info("Weekly editorial scheduler", { phase, period: weeklyCalendar(now).period, preparation, publication });
     const status = ["configuration_missing", "budget", "research", "model", "quality", "storage", "claim_expired"].includes(preparation) ? 503 : 200;
     return Response.json({ preparation, publication }, { headers, status });
