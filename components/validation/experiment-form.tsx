@@ -28,23 +28,29 @@ export function ExperimentForm({
   initialFamily,
   subjectId,
   hypothesisVersionId,
+  experimentRemaining,
   onDone,
   onCancel,
 }: {
   initialFamily?: MethodFamily;
   subjectId: string;
   hypothesisVersionId: string;
+  experimentRemaining: Record<MethodFamily, number> | null;
   onDone: (handoff: PlanDraftHandoff | null) => void;
   onCancel: () => void;
 }) {
   const capabilities = useValidationCapabilities();
+  const [exhausted, setExhausted] = useState<MethodFamily[]>([]);
+  const remaining = experimentRemaining
+    ? { ...experimentRemaining, ...Object.fromEntries(exhausted.map((method) => [method, 0])) }
+    : experimentRemaining;
   const initialMethod =
     validationMethods.find(
       (method) =>
         method.family === initialFamily &&
-        methodAvailable(method, capabilities),
+        methodAvailable(method, capabilities) && remaining?.[method.family] !== 0,
     ) ||
-    validationMethods.find((method) => methodAvailable(method, capabilities));
+    validationMethods.find((method) => methodAvailable(method, capabilities) && remaining?.[method.family] !== 0);
   const [family, setFamily] = useState<MethodFamily | undefined>(
     initialMethod?.family,
   );
@@ -62,6 +68,7 @@ export function ExperimentForm({
     useState<ExperimentDesignDraft | null>(null);
   const [aiStatus, setAiStatus] = useState("");
   const draftPanel = useRef<HTMLElement>(null);
+  const creationRequest = useRef<{ body: string; key: string }>(null);
 
   async function generateDraft() {
     setAiBusy(true);
@@ -106,7 +113,7 @@ export function ExperimentForm({
   function applyDraft() {
     if (!draft) return;
     const recommended = findValidationMethod(draft.recommendedFamily);
-    if (!recommended || !methodAvailable(recommended, capabilities)) return;
+    if (!recommended || !methodAvailable(recommended, capabilities) || remaining?.[recommended.family] === 0) return;
     setFamily(draft.recommendedFamily);
     setAudience(draft.targetAudience.join("\n"));
     setMethod(draft.suggestedCollectionMethod);
@@ -120,13 +127,37 @@ export function ExperimentForm({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     const selected = findValidationMethod(family);
-    if (!selected || !methodAvailable(selected, capabilities)) {
+    if (!selected || !methodAvailable(selected, capabilities) || remaining?.[selected.family] === 0) {
       setError("Choose a method available in this release.");
       return;
     }
     setBusy(true);
     setError("");
     try {
+      const body = JSON.stringify({
+        hypothesisVersionId,
+        family,
+        targetAudience: words(audience),
+        collectionMethod: method,
+        designSnapshot: {
+          purpose:
+            family === "customer_interview"
+              ? "Focused conversations"
+              : family === "landing_waitlist"
+                ? "Consented interest in a published offer"
+                : family === "interactive_prototype"
+                  ? "Navigation task and explicit participant feedback"
+                  : "Structured responses",
+        },
+        screeningCriteria: words(screening),
+        consentPrivacyMode:
+          selected.privacy === "identified_with_explicit_consent"
+            ? selected.privacy
+            : privacy,
+      });
+      if (creationRequest.current?.body !== body) {
+        creationRequest.current = { body, key: crypto.randomUUID() };
+      }
       const created = await validationRequest<{
         experiment: { id: string };
         version: {
@@ -136,27 +167,8 @@ export function ExperimentForm({
         };
       }>(`/api/validation/subjects/${subjectId}/experiments`, {
         method: "POST",
-        body: JSON.stringify({
-          hypothesisVersionId,
-          family,
-          targetAudience: words(audience),
-          collectionMethod: method,
-          designSnapshot: {
-            purpose:
-              family === "customer_interview"
-                ? "Focused conversations"
-                : family === "landing_waitlist"
-                  ? "Consented interest in a published offer"
-                  : family === "interactive_prototype"
-                    ? "Navigation task and explicit participant feedback"
-                    : "Structured responses",
-          },
-          screeningCriteria: words(screening),
-          consentPrivacyMode:
-            selected.privacy === "identified_with_explicit_consent"
-              ? selected.privacy
-              : privacy,
-        }),
+        headers: { "Idempotency-Key": creationRequest.current.key },
+        body,
       });
       onDone(
         family === "commercial_intent" ||
@@ -172,6 +184,9 @@ export function ExperimentForm({
             ),
       );
     } catch (caught) {
+      if (family && (caught as { code?: string })?.code === "experiment_allowance_reached") {
+        setExhausted((previous) => [...previous, family]);
+      }
       setError(
         caught instanceof Error && caught.message !== "auth"
           ? caught.message
@@ -215,6 +230,7 @@ export function ExperimentForm({
       </p>
       <MethodPicker
         value={family}
+        experimentRemaining={remaining}
         onSelect={(next) => {
           const selected = findValidationMethod(next);
           if (!selected || !methodAvailable(selected, capabilities)) return;
@@ -334,7 +350,7 @@ export function ExperimentForm({
         </p>
       )}
       <div className="flex gap-3">
-        <Button type="submit" disabled={busy || aiBusy || !family}>
+        <Button type="submit" disabled={busy || aiBusy || !family || remaining?.[family] === 0}>
           {busy ? "Creating…" : "Create experiment"}
         </Button>
         <Button variant="secondary" onClick={onCancel}>

@@ -78,6 +78,7 @@ type Workspace = {
     versions: HypothesisVersion[];
   }>;
   experiments: Array<{ id: string; versions: ExperimentVersion[] }>;
+  experiment_remaining: Record<ExperimentVersion["family"], number> | null;
   participant_count: number;
   participants: Array<{
     id: string;
@@ -528,6 +529,7 @@ export default function WorkspacePage({
                 initialFamily={selectedMethod?.family}
                 subjectId={id}
                 hypothesisVersionId={latestHypothesis.id}
+                experimentRemaining={data.experiment_remaining}
                 onDone={(handoff) => {
                   setPlanDraftHandoff(handoff);
                   setExperiment(false);

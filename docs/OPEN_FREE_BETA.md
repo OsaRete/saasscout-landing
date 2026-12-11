@@ -57,6 +57,15 @@ All months are half-open UTC calendar months, starting at 00:00 UTC on day 1. No
 - **Weekly:** GET remains owner-scoped reading. POST requires owner administration; ordinary-user UI does not offer manual generation. Cron schedule, profile recipient selection, shared generation service, period claim/reuse and per-recipient account checks remain. Scheduled generation is not activated or manually invoked here.
 - **Validation:** preserve all existing method limits and private/public consent/publication gates. No capability is enabled. AI, preparation/promotion and qualified consumption remain denied.
 
+The Free Beta experiment allowance is two account-wide per method across
+Customer Interviews, Surveys, Landing Pages, Interactive Prototypes, External
+MVP Testing, and Commercial Intent. It counts distinct experiment roots that
+have used each method, including archived experiments. Existing experiments
+remain accessible. Participants, responses, observations, and revisions within
+the same method leave the experiment allowance unchanged. The creation form
+shows the server-calculated balance and upcoming paid-plan availability.
+
+
 One admitted generation is not one paid provider request. Replacement/corrective generations, source searches and transport retries remain separately relevant. See the mandatory dependent scope below.
 
 ## Required dependent spending PR — precise scope, not implemented here

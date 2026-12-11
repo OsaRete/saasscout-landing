@@ -13,9 +13,11 @@ import { card } from "./validation-shell";
 export function MethodPicker({
   value,
   onSelect,
+  experimentRemaining,
 }: {
   value?: MethodFamily;
   onSelect: (family: MethodFamily) => void;
+  experimentRemaining?: Record<MethodFamily, number> | null;
 }) {
   const capabilities = useValidationCapabilities();
   const [goal, setGoal] = useState("");
@@ -64,6 +66,7 @@ export function MethodPicker({
         {validationMethods.map((method) => {
           const available = methodAvailable(method, capabilities);
           const collecting = methodCollectionAvailable(method, capabilities);
+          const remaining = experimentRemaining?.[method.family];
           return (
             <article
               key={method.family}
@@ -97,10 +100,17 @@ export function MethodPicker({
                     : "Private setup only. Publishing and public collection are disabled in this release."}
                 </p>
               )}
+              {available && remaining !== undefined && (
+                <p className="mt-3 text-sm text-slate-300">
+                  {remaining === 0
+                    ? "0 free experiments left. Additional experiments will be available in upcoming paid plans."
+                    : `${remaining} of 2 free experiments left across your account`}
+                </p>
+              )}
               <div className="mt-auto pt-5">
                 <Button
                   variant="secondary"
-                  disabled={!available}
+                  disabled={!available || remaining === 0}
                   onClick={() => onSelect(method.family)}
                 >
                   {value === method.family

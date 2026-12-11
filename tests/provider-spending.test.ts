@@ -78,15 +78,15 @@ test("Discovery availability fails before admission when global capacity cannot 
       else process.env[key] = value;
     }
   });
-  const policy = { enabled: false, total_requests: 8, search_requests: 4, openrouter_requests: 4, serpapi_requests: 4, x_requests: 0, max_concurrent: 1 };
+  const policy = { enabled: false, total_requests: 8, search_requests: 4, openrouter_requests: 4, serpapi_requests: 4, x_requests: 0, max_concurrent: 1, weekly_openrouter_requests: 0, weekly_serpapi_requests: 0 };
   const used = { total: 0, search: 0, openrouter: 0, serpapi: 0 };
   const result = (key: keyof typeof used) => Promise.resolve({ count: used[key], error: null });
   const client = { from(table: string) {
     if (table === "application_spending_policy") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: policy, error: null }) }) }) };
-    return { select: () => ({ gte: () => Object.assign(result("total"), {
+    return { select: () => ({ gte: () => ({ is: () => Object.assign(result("total"), {
       eq: (_field: string, provider: "openrouter" | "serpapi") => result(provider),
       in: () => result("search"),
-    }) }) };
+    }) }) }) };
   } } as unknown as Pick<SupabaseClient, "from">;
   await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
   policy.enabled = true;
@@ -96,6 +96,13 @@ test("Discovery availability fails before admission when global capacity cannot 
   used.search = 3;
   used.total = 7;
   await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
+  used.total = 5;
+  used.openrouter = 2;
+  policy.weekly_openrouter_requests = 2;
+  await assert.rejects(requireDiscoveryProviderAvailability(client), ProviderBudgetError);
+  used.total = 4;
+  used.openrouter = 1;
+  await requireDiscoveryProviderAvailability(client);
 });
 
 test("token-heavy and non-text requests fail before reservation even below the byte cap", async () => {
