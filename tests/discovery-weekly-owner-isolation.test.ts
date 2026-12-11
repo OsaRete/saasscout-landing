@@ -93,12 +93,16 @@ function harness(t: TestContext, failedTable?: string) {
     if (table === "application_spending_policy") {
       assert.equal(init?.method, "GET");
       assert.equal(url.searchParams.get("singleton"), "eq.true");
-      return json([{ enabled: true, total_requests: 10, search_requests: 4, openrouter_requests: 6,
-        serpapi_requests: 4, x_requests: 0, max_concurrent: 1 }]);
+      return json([{
+        enabled: true, total_requests: 10, search_requests: 4, openrouter_requests: 6,
+        serpapi_requests: 4, x_requests: 0, max_concurrent: 1,
+        weekly_openrouter_requests: 2, weekly_serpapi_requests: 0,
+      }]);
     }
     if (table === "application_provider_reservations") {
       assert.equal(init?.method, "HEAD");
       assert.equal(headers.get("prefer"), "count=exact");
+      assert.equal(url.searchParams.get("weekly_edition_id"), "is.null");
       return new Response(null, { headers: { "Content-Range": "*/0" } });
     }
     if (table === "opportunity_discoveries" && init?.method === "PATCH") {

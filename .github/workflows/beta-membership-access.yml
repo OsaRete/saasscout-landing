@@ -26,6 +26,7 @@ on:
       - 'tests/beta-membership*'
       - 'tests/support/validation-module.ts'
       - 'tests/support/beta077-weekly-approval-db.sql'
+      - 'tests/support/beta077-final-entitlements-db.sql'
       - 'tests/support/beta-acceptance-egress.mjs'
       - 'tests/support/beta-acceptance-provider.mjs'
       - 'tests/scan-artifact-fixture.ts'
@@ -81,6 +82,7 @@ jobs:
         run: |
           node scripts/beta-membership-disposable.mjs fresh
           docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/beta077-weekly-approval-db.sql
+          docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/beta077-final-entitlements-db.sql
           node --loader ./tests/support/server-only-loader.mjs tests/open-beta-db.ts fresh
           node --loader ./tests/support/server-only-loader.mjs tests/provider-spending-db.ts
       - name: Install Chromium
