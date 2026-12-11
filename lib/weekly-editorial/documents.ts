@@ -5,7 +5,7 @@ import { normalizePublicExcerpt, publicExcerptsShareCoverage } from "../intellig
 import { publicSourceRole } from "../evidence/sources/public-source-relevance.ts";
 import { EDITORIAL_LIMITS, WEEKLY_BEATS, type EditorialSource, type WeeklyBeat } from "./contract.ts";
 import { editorialDocumentUrl, retrieveEditorialDocument } from "./document-fetch.ts";
-import { readEditorialLandingPage, readEditorialPdf, type DocumentBlock } from "./document-text.ts";
+import { editorialPdfConfirmsDate, readEditorialLandingPage, readEditorialPdf, type DocumentBlock } from "./document-text.ts";
 
 type ApprovedDocument = { beat: WeeklyBeat; pageUrl: URL; pdfUrl?: URL };
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -30,6 +30,9 @@ export function approvedEditorialDocuments(raw: string, hosts: readonly string[]
 
 const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 const finding = /\b(?:missing required approvals?|insufficient (?:supporting )?(?:records|documentation)|unsupported costs?|could not reconcil\w*|deficienc\w* in|controls? did not ensure)\b/i;
+// Financial close audits describe control failures through reconciliation findings.
+const financialReconciliation = /\b(?:month.end|ledger|bank|cash|financial statements?|financial reporting|accounting records|asset registers?)\b/i;
+const reconciliationFinding = /\b(?:difficult(?:y|ies) reconcil\w*|not sufficiently reconcil\w*|(?:reported|identified|found) inaccuracies?[^.!?]{0,180}reconciliation|reconciliations?[^.!?]{0,80}could not be completed)\b/i;
 const limiting = /\b(?:did not identify significant concerns|found no significant|existing (?:control|process)|limitations?)\b/i;
 
 function evidenceWindows(block: DocumentBlock) {
@@ -52,24 +55,35 @@ export async function collectEditorialDocuments(
 ): Promise<EditorialSource[]> {
   const settled = await Promise.allSettled(plan.map(async ({ beat, pageUrl, pdfUrl }) => {
     const landing = await retrieve(pageUrl, "text/html");
-    const report = readEditorialLandingPage(landing.body);
+    const report = readEditorialLandingPage(landing.body, landing.url, !!pdfUrl);
     const collectedAt = new Date().toISOString();
     const published = Date.parse(report.publishedAt);
-    if (published < Date.parse(window.research_start) || published >= Date.parse(window.research_end) ||
-        published > Date.parse(collectedAt)) return [];
+    const dateOnly = report.publishedAt.length === 10;
+    // A date without a publisher timezone may span UTC−12 through UTC+14.
+    // Require the entire possible day to be eligible without inventing an instant.
+    const hour = 3_600_000;
+    const earliest = published - (dateOnly ? 14 * hour : 0);
+    const latest = published + (dateOnly ? 36 * hour - 1 : 0);
+    if (!(earliest >= Date.parse(window.research_start) && latest < Date.parse(window.research_end) &&
+        latest <= Date.parse(collectedAt))) return [];
     if (pdfUrl && !report.links.some((link) => {
       try { return new URL(link, landing.url).href === pdfUrl.href; } catch { return false; }
     })) throw new Error("The official report page does not link to the approved PDF.");
     const pdf = pdfUrl ? await retrieve(pdfUrl, "application/pdf") : undefined;
     const blocks = pdf ? await readEditorialPdf(pdf.body) : report.blocks;
+    if (dateOnly && !editorialPdfConfirmsDate(blocks[0]?.text ?? "", report.publishedAt)) {
+      throw new Error("The approved PDF cover does not confirm the labeled publication date.");
+    }
     const documentUrl = pdf?.url.href ?? landing.url.href;
-    const candidates = blocks.flatMap(evidenceWindows).filter(({ excerpt }) =>
-      relevant({ beat, title: report.title, excerpt }) || limiting.test(excerpt));
-    const ranked = candidates.map((candidate) => {
-      const observed = finding.test(candidate.excerpt) || publicSourceRole(report.title, candidate.excerpt) === "problem";
-      const hasLimit = limiting.test(candidate.excerpt);
-      return { ...candidate, evidenceRole: observed ? "problem" as const : "context" as const,
-        rank: (observed ? 2 : 0) + (hasLimit ? 1 : 0), hasLimit };
+    const ranked = blocks.flatMap(evidenceWindows).flatMap((candidate) => {
+      const { excerpt } = candidate;
+      const observedReconciliation = beat === "disbursement-controls" &&
+        financialReconciliation.test(excerpt) && reconciliationFinding.test(excerpt);
+      const hasLimit = limiting.test(excerpt);
+      if (!observedReconciliation && !hasLimit && !relevant({ beat, title: report.title, excerpt })) return [];
+      const observed = observedReconciliation || finding.test(excerpt) || publicSourceRole(report.title, excerpt) === "problem";
+      return [{ ...candidate, evidenceRole: observed ? "problem" as const : "context" as const,
+        rank: (observed ? 2 : 0) + (hasLimit ? 1 : 0), hasLimit }];
     }).sort((a, b) => b.rank - a.rank || b.excerpt.length - a.excerpt.length);
     const primary = ranked.find(({ evidenceRole }) => evidenceRole === "problem");
     const main = primary ?? ranked[0];
