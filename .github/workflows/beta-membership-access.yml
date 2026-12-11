@@ -15,6 +15,8 @@ on:
       - 'lib/spending/**'
       - 'lib/scan/**'
       - 'lib/weekly*'
+      - 'lib/weekly-editorial/**'
+      - 'tests/weekly-editorial*.test.ts'
       - 'lib/evidence/sources/**'
       - 'lib/intelligence/discover-opportunities-workflow.ts'
       - 'tests/provider-spending*'
@@ -71,6 +73,7 @@ jobs:
           tests/scan-status-aware-acceptance.test.ts tests/provider-spending.test.ts
           tests/discovery-external-sources.test.ts tests/weekly-external-evidence.test.ts
           tests/weekly-intelligence-quality.test.ts tests/weekly-intelligence-consolidation.test.ts
+          tests/weekly-editorial.test.ts tests/weekly-editorial-documents.test.ts
           tests/discovery-weekly-owner-isolation.test.ts
           tests/validation-release-boundary.test.ts
       - name: Upgrade acceptance with real local Auth and PostgREST

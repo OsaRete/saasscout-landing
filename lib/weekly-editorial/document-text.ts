@@ -38,23 +38,135 @@ function elementText(element: Html.Element) {
   return parts.join("").replace(/\s+/g, " ").trim();
 }
 
-export function readEditorialLandingPage(body: Buffer) {
+const attribute = (element: Html.Element, name: string) =>
+  element.attrs.find((item) => item.name === name)?.value;
+
+const publicationTimestamp = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/;
+const monthNames = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
+function calendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString().startsWith(value) ? value : null;
+}
+
+function normalizedTimestamp(value: string) {
+  const day = publicationTimestamp.exec(value)?.[1];
+  const ms = Date.parse(value);
+  if (!day || !calendarDate(day) || !Number.isFinite(ms) || /[+-]14:(?!00)/.test(value)) {
+    throw new Error("Editorial report publication metadata unavailable.");
+  }
+  return new Date(ms).toISOString();
+}
+
+function samePage(reference: unknown, page: URL) {
+  if (typeof reference !== "string" || !reference.trim()) return false;
+  try { return new URL(reference, page).href === page.href; } catch { return false; }
+}
+
+function structuredPublicationDates(head: Html.Element, page: URL) {
+  const nodes = elements(head);
+  const canonical = nodes.filter((node) => node.tagName === "link" && attribute(node, "rel") === "canonical");
+  if (canonical.length !== 1 || !samePage(attribute(canonical[0], "href"), page)) return null;
+
+  const openGraphUrls = nodes.filter((node) => node.tagName === "meta" && attribute(node, "property") === "og:url");
+  if (openGraphUrls.some((node) => !samePage(attribute(node, "content"), page))) return null;
+
+  const dates: string[] = nodes.filter((node) =>
+    node.tagName === "meta" && attribute(node, "property") === "article:published_time")
+    .map((node) => attribute(node, "content") ?? "");
+
+  // Read bounded, same-page schema.org records as data. Do not follow graph references.
+  for (const script of head.childNodes.slice(0, 256)) {
+    if (!("tagName" in script) || script.tagName !== "script" ||
+        attribute(script, "type") !== "application/ld+json") continue;
+    const text = script.childNodes.map((node) => "value" in node ? node.value : "").join("");
+    if (text.length > 64_000) continue;
+    let data;
+    try { data = JSON.parse(text); } catch { continue; }
+    if (!["https://schema.org", "https://schema.org/", "http://schema.org"].includes(data?.["@context"])) continue;
+    const records = Array.isArray(data["@graph"]) ? data["@graph"].slice(0, 128) : [data];
+    for (const item of records) {
+      if (!item || !["Article", "NewsArticle", "Report", "WebPage"].includes(item["@type"]) ||
+          !Object.hasOwn(item, "datePublished")) continue;
+      const entity = item.mainEntityOfPage;
+      const explicit = [item.url, typeof entity === "string" ? entity : entity?.["@id"]]
+        .filter((reference) => reference !== undefined);
+      const references = explicit.length ? explicit : [item["@id"]];
+      if (references.every((reference) => samePage(reference, page))) {
+        dates.push(typeof item.datePublished === "string" ? item.datePublished : "");
+      }
+    }
+  }
+  return dates;
+}
+
+function dateText(value: string) {
+  const fixedDate = calendarDate(value);
+  if (fixedDate) return fixedDate;
+  const named = /^([A-Za-z]+) (\d{1,2}), (\d{4})$/.exec(value);
+  if (!named) return null;
+  const month = monthNames.findIndex((name) => name === named[1] || name.slice(0, 3) === named[1]) + 1;
+  return calendarDate(`${named[3]}-${String(month).padStart(2, "0")}-${named[2].padStart(2, "0")}`);
+}
+
+function labeledPublicationDate(nodes: Html.Element[]) {
+  let label: string | undefined;
+  for (const node of nodes) {
+    if (!["span", "p", "dd"].includes(node.tagName) ||
+        !node.childNodes.some((child) => "value" in child && /^\s*Published: /.test(child.value))) continue;
+    if (label !== undefined) return null;
+    label = elementText(node);
+  }
+  if (!label) return null;
+  const values = /^Published: ([^.]+?)(?:\. Publicly Released: ([^.]+?))?\.?$/.exec(label);
+  const date = values && dateText(values[1]);
+  return date && (!values?.[2] || dateText(values[2]) === date) ? date : null;
+}
+
+export function editorialPdfConfirmsDate(cover: string, publishedAt: string) {
+  const dates = new Set([...cover.replace(/\s+/g, " ").matchAll(/\b([A-Za-z]+ \d{1,2}, \d{4})\b/g)]
+    .map((match) => dateText(match[1].replace(/^[A-Za-z]+/, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase())))
+    .filter(Boolean));
+  return dates.size === 1 && dates.has(publishedAt);
+}
+
+export function readEditorialLandingPage(body: Buffer, pageUrl?: URL, usePdf = false) {
   const root = parse(new TextDecoder("utf-8", { fatal: true }).decode(body), { scriptingEnabled: false });
-  const main = elements(root).find(({ tagName }) => tagName === "main");
-  if (!main) throw new Error("Editorial report has no main content.");
-  const nodes = elements(main);
-  const title = nodes.find(({ tagName }) => tagName === "h1");
-  const dates = new Set(nodes.filter(({ tagName }) => tagName === "time")
-    .map(({ attrs }) => attrs.find(({ name }) => name === "datetime")?.value)
-    .filter((value): value is string => !!value && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(value)));
-  const publishedAt = dates.size === 1 ? new Date([...dates][0]) : null;
-  if (!title || !publishedAt || !Number.isFinite(publishedAt.getTime())) throw new Error("Editorial report publication metadata unavailable.");
+  const allNodes = elements(root);
+  const head = allNodes.find((node) => node.tagName === "head");
+  const structured = head && pageUrl ? structuredPublicationDates(head, pageUrl) : null;
+  const primary = allNodes.find((node) => node.tagName === "main");
+  const pageHeadings = allNodes.filter((node) => node.tagName === "h1");
+  const heading = pageHeadings.length === 1 ? pageHeadings[0] : undefined;
+  const alternatives: Html.Element[] = [];
+  if (!primary && structured?.length && heading) {
+    for (let ancestor = heading.parentNode; ancestor && "parentNode" in ancestor; ancestor = ancestor.parentNode) {
+      if ("tagName" in ancestor && (ancestor.tagName === "article" ||
+          ["main", "document"].includes(attribute(ancestor, "role") ?? ""))) alternatives.push(ancestor);
+    }
+  }
+  const main = primary ?? (alternatives.length === 1 ? alternatives[0] : undefined);
+  const nodes = main ? elements(main) : [];
+  if (!main && (!usePdf || !structured)) throw new Error("Editorial report has no main content.");
+
+  const title = nodes.find((node) => node.tagName === "h1") ?? (usePdf && structured ? heading : undefined);
+  const scopedDates = nodes.filter((node) => node.tagName === "time" &&
+      !/\b(?:updated|modified|last-modified)\b/i.test(attribute(node, "class") ?? "") &&
+      attribute(node, "itemprop") !== "dateModified")
+    .map((node) => attribute(node, "datetime"))
+    .filter((value): value is string => !!value && publicationTimestamp.test(value));
+  const dates = new Set([...(structured ?? []), ...scopedDates].map(normalizedTimestamp));
+  const publishedAt = dates.size === 1 ? [...dates][0] : dates.size === 0 && usePdf && structured
+    ? labeledPublicationDate(allNodes) : null;
+  const titleText = title && elementText(title).slice(0, 140);
+  if (!titleText || !publishedAt) throw new Error("Editorial report publication metadata unavailable.");
   return {
-    title: elementText(title).slice(0, 140),
-    publishedAt: publishedAt.toISOString(),
-    links: nodes.filter(({ tagName }) => tagName === "a").flatMap(({ attrs }) =>
-      attrs.find(({ name }) => name === "href")?.value ?? []),
-    blocks: nodes.filter(({ tagName }) => tagName === "p").slice(0, 100)
+    title: titleText,
+    publishedAt,
+    links: (main ? nodes : allNodes).filter((node) => node.tagName === "a").flatMap((node) => attribute(node, "href") ?? []),
+    blocks: nodes.filter((node) => node.tagName === "p").slice(0, 100)
       .map((node, index) => ({ text: elementText(node).slice(0, 6000), location: `Main content, paragraph ${index + 1}` })),
   };
 }
