@@ -1,6 +1,8 @@
 export const LIMITS = { label: 200, text: 4_000, jsonBytes: 32_000, list: 50, ingestionKey: 200 } as const;
 
-export type ValidationErrorCode = "unauthenticated" | "not_found" | "validation_owned_lookup_failed" | "invalid_request" | "invalid_hypothesis" | "invalid_experiment_design" | "invalid_lifecycle_transition" | "invalid_evidence_origin" | "invalid_evidence_classification" | "version_conflict" | "idempotency_conflict" | "participant_scope_mismatch" | "constraint_conflict" | "rate_limited";
+export type ValidationErrorCode = "unauthenticated" | "not_found" | "validation_owned_lookup_failed" | "invalid_request" | "invalid_hypothesis" | "invalid_experiment_design" | "invalid_lifecycle_transition" | "invalid_evidence_origin" | "invalid_evidence_classification" | "version_conflict" | "idempotency_conflict" | "experiment_allowance_reached" | "participant_scope_mismatch" | "constraint_conflict" | "rate_limited";
+
+export const experimentAllowanceMessage = "You’ve used both free experiments for this method. Additional experiments will be available in upcoming paid plans.";
 
 export class ValidationServerError extends Error {
   submissionRejected = false;

@@ -193,7 +193,12 @@ if (phase === 'upgrade') {
   sql('UPDATE public.application_spending_policy SET max_concurrent=10000;');
   checks.push('edition-owned Weekly budgets and settlement share capacity with Scan and Discovery, while legacy founder access stays denied');
 }
-sql('UPDATE public.application_spending_policy SET weekly_openrouter_requests=10000,weekly_serpapi_requests=10000;');
+// The shared checks below use the full budget to exercise the general ceilings.
+// The fresh fixture already tests dedicated Weekly slots above. The legacy
+// upgrade still needs room for founder-owned Weekly reservations below.
+const weeklyShare = phase === 'upgrade' ? 10000 : 0;
+sql(`UPDATE public.application_spending_policy
+  SET weekly_openrouter_requests=${weeklyShare},weekly_serpapi_requests=${weeklyShare};`);
 
 sql('UPDATE public.application_spending_policy SET enabled=false;');
 assert.equal(await reserve(args(owner)),false);
