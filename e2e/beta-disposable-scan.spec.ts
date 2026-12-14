@@ -178,6 +178,11 @@ test("Scan browser submits, reserves, persists, reuses, retries and exhausts quo
   await expect.poll(async () => (await admin.from("saved_ideas").select("id").eq("user_id", userId)).data?.length).toBe(1);
   await page.getByRole("link", { name: "View Intelligence Report", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Problem Summary", exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    window.print = () => document.body.dataset.fixturePrintOpened = "true";
+  });
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-fixture-print-opened", "true");
   await page.getByRole("link", { name: "Review the source excerpts and analysis" }).click();
   await expect(page).toHaveURL(`${app}/results?scanId=${scanId}&section=evidence`);
   await expect(page.getByRole("heading", { name: "Evidence excerpts", exact: true })).toBeVisible();

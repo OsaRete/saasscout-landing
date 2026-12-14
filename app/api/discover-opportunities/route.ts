@@ -27,17 +27,18 @@ export async function POST(req: Request) {
     if (previous.error) throw new AuthError("Discovery admission unavailable.", 503);
     if (previous.data) throw new AuthError("This Discovery request was already admitted. Check Discovery history before starting another.", 409);
     await requireDiscoveryProviderAvailability(client);
-    const { data: admission, error } = await client.rpc("application_admit_discovery", {
+    const { data: admission, error } = await client.rpc("application_admit_discovery_details", {
       p_user_id: user.id, p_request_id: requestId,
     });
-    if (error || typeof admission !== "string") throw new AuthError("Discovery admission unavailable.", 503);
-    if (admission === "limit_exceeded") throw new AuthError("Three Discovery generations are available per UTC calendar month.", 429);
-    if (admission === "already_admitted") throw new AuthError("This Discovery request was already admitted. Check Discovery history before starting another.", 409);
-    if (admission !== "admitted") throw new AuthError("Discovery access denied.", 403);
+    if (error || typeof admission?.status !== "string") throw new AuthError("Discovery admission unavailable.", 503);
+    if (admission.status === "limit_exceeded") throw new AuthError("You have reached your Discovery allowance for the current period.", 429);
+    if (admission.status === "already_admitted") throw new AuthError("This Discovery request was already admitted. Check Discovery history before starting another.", 409);
+    if (admission.status !== "admitted") throw new AuthError("Discovery access denied.", 403);
+    if (typeof admission.plan !== "string") throw new AuthError("Discovery entitlement unavailable.", 503);
     // Once admitted, an ambiguous failure remains charged and this key never dispatches again.
     let result;
     try {
-      result = await withProviderBudget({ userId: user.id, workflow: "discovery", requestId: requestId.toLowerCase() }, () => discoverOpportunitiesWorkflow(user.id));
+      result = await withProviderBudget({ userId: user.id, workflow: "discovery", requestId: requestId.toLowerCase() }, () => discoverOpportunitiesWorkflow(user.id, admission.plan));
     } catch (failure) {
       await client.from("application_discovery_admissions").update({ status: "failed" }).eq("user_id", user.id).eq("request_id", requestId);
       throw failure;

@@ -72,7 +72,7 @@ function harness(t: TestContext, failedTable?: string) {
     }
     assert.equal(headers.get("apikey"), "synthetic-service-role");
     const table = url.pathname.replace("/rest/v1/", "");
-    if (table === "rpc/application_admit_discovery") return json("admitted");
+    if (table === "rpc/application_admit_discovery_details") return json({ status: "admitted", plan: "free" });
     if (table === "rpc/application_beta_member") return json(true);
     if (table === "rpc/claim_weekly_intelligence_run") {
       const args = JSON.parse(String(init?.body));

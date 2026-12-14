@@ -51,7 +51,10 @@ test("capability resolution is server-only, minimal, active, unexpired, and fail
 test("Scan UI uses the authenticated capability response and has no email authority", () => {
   assert.match(route, /const user = await requireUser\(request\)/);
   assert.match(route, /resolveUserCapabilities\(user\.id\)/);
-  assert.match(page, /fetch\("\/api\/user\/capabilities"/);
+  const capabilityClient = readFileSync("lib/auth/commercial-entitlements.ts", "utf8");
+  assert.match(page, /loadCommercialCapabilities\(session\.access_token\)/);
+  assert.match(capabilityClient, /fetch\("\/api\/user\/capabilities"/);
+  assert.match(route, /application_commercial_entitlements", \{ p_user_id: user\.id/);
   assert.match(page, /capabilities\?\.unlimitedScans \?/);
   assert.match(page, /capabilities\.isOwnerAdministrator \? "Owner administrator" : "Internal tester"/);
   assert.doesNotMatch(page, /ADMIN_EMAIL|cedeomartineze@gmail\.com|Admin · Unlimited scans/);

@@ -142,7 +142,7 @@ ROLLBACK;`);
   } else {
     const specs = ["e2e/beta-disposable-account.spec.ts", "e2e/beta-disposable-survey.spec.ts", "e2e/beta-disposable-validation.spec.ts"];
     if (!process.argv.includes("--launch-readiness")) {
-      specs.push("e2e/beta-disposable-scan.spec.ts", "e2e/beta-disposable-discovery.spec.ts");
+      specs.push("e2e/beta-disposable-scan.spec.ts", "e2e/beta-disposable-discovery.spec.ts", "e2e/beta-disposable-commercial.spec.ts");
     }
     await runBrowser(specs);
 

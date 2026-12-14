@@ -523,3 +523,12 @@ provide the evidence boundary. Private founder retrieval, owner-scoped
 Weekly history, Validation and advanced Knowledge Evolution remain outside
 editorial generation. The former runtime owner-period claim is revoked.
 See the [implementation and operations contract](./BETA05_WEEKLY_INTELLIGENCE.md).
+
+## Commercial entitlements
+
+The MON-01.1 commercial catalog and verified paid periods extend the existing
+server-owned admission functions. Discovery and Scan query their original
+admission records, and Validation counts distinct roots per method through
+immutable versions. Commercial entitlement is independent from administrator
+authority. Founder provider limits use the existing UTC spending policy and
+Weekly allocation. See [MON-01.1 commercial architecture](./MON01_COMMERCIAL_ARCHITECTURE.md).

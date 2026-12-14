@@ -7,6 +7,11 @@ This independent change depends on PR #245 at
 provider request or public/Validation activation is authorized by this document.
 The public launch gate remains closed.
 
+This document records the original Open Beta controls. MON-01.1 extends
+founder headroom for verified plans through the same UTC ledger and global
+policy. The commercial capacity matrix documents paid and Free interactions
+with the system-owned Weekly allocation. [Commercial architecture](./MON01_COMMERCIAL_ARCHITECTURE.md)
+
 ## Accounting and authority
 
 The database-owner-controlled `application_spending_policy` singleton defaults to

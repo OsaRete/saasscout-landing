@@ -11,17 +11,11 @@ import {
   type DiscoveryResearch,
 } from "../../lib/intelligence/discovery-response-normalization";
 import { supabase } from "../supabase";
+import { loadCommercialCapabilities, type CommercialCapabilities } from "@/lib/auth/commercial-entitlements";
 import { Button, EmptyState, LoadingState, Notice } from "../../components/ui";
 
 type UserProfile = {
-  id: string;
-  user_id: string;
-  plan: string;
-  scan_limit: number;
-  scans_used: number;
   external_sources_limit: number;
-  weekly_intelligence_enabled: boolean;
-  pdf_export_enabled: boolean;
 };
 
 type Discovery = {
@@ -121,6 +115,7 @@ export default function DiscoverPage() {
   const [message, setMessage] = useState("");
 
   const [userId, setUserId] = useState<string | null>(null);
+  const [capabilities, setCapabilities] = useState<CommercialCapabilities | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
   const [discoveries, setDiscoveries] = useState<Discovery[]>([]);
@@ -145,9 +140,14 @@ export default function DiscoverPage() {
     setUserId(user.id);
     setLoadingAuth(false);
 
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      void loadCommercialCapabilities(session.access_token).then(setCapabilities);
+    }
+
     const { data: profileData } = await supabase
       .from("user_profiles")
-      .select("*")
+      .select("external_sources_limit")
       .eq("user_id", user.id)
       .maybeSingle();
 
@@ -261,6 +261,9 @@ export default function DiscoverPage() {
       });
 
       const result = await response.json();
+      if (!response.ok || result.outcome !== "completed") {
+        void loadCommercialCapabilities(session.access_token).then(setCapabilities);
+      }
       discoveryRequestId.current = null;
 
       if (!response.ok) {
@@ -456,7 +459,7 @@ export default function DiscoverPage() {
             <div className="rounded-3xl border border-white/10 bg-black/20 p-6">
               <p className="text-sm text-gray-400">Current plan</p>
               <h2 className="mt-2 text-3xl font-bold">
-                {userProfile?.plan?.toUpperCase() || "FREE"}
+                {capabilities?.entitlement.plan.toUpperCase() ?? "—"}
               </h2>
 
               <p className="mt-3 text-sm text-gray-400">
@@ -465,6 +468,12 @@ export default function DiscoverPage() {
                   {userProfile?.external_sources_limit || 10}
                 </span>
               </p>
+
+              {capabilities && capabilities.entitlement.plan !== "free" && capabilities.entitlement.discovery.remaining !== null && (
+                <p className="mt-3 text-sm text-gray-400">
+                  {capabilities.entitlement.discovery.remaining} discoveries left this billing period
+                </p>
+              )}
 
               <button
                 onClick={handleAnalyzeMarket}
