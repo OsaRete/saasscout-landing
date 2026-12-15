@@ -532,3 +532,7 @@ admission records, and Validation counts distinct roots per method through
 immutable versions. Commercial entitlement is independent from administrator
 authority. Founder provider limits use the existing UTC spending policy and
 Weekly allocation. See [MON-01.1 commercial architecture](./MON01_COMMERCIAL_ARCHITECTURE.md).
+
+### Stripe billing boundary
+
+Hosted Stripe Checkout and Customer Portal attach to the existing commercial entitlement projection. The server verifies Stripe payments against the private catalog, records durable evidence and projects verified monthly periods through MON-01.1. The billing layer has no access to evidence qualification or research data. See [MON-01.2 Stripe billing](MON01_STRIPE_BILLING.md).

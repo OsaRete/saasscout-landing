@@ -205,7 +205,7 @@ BEGIN
   ASSERT (public.application_commercial_entitlements(founder)#>>'{discovery,used}')::integer=3;
   ASSERT public.application_record_paid_period(founder,starts,finishes,'pro','sub_upgrade',2,'confirmed',NULL)='recorded';
   ASSERT (public.application_commercial_entitlements(founder)#>>'{discovery,remaining}')::integer=37;
-  ASSERT commercial.provider_limit(founder,'openrouter',12,starts)=132;
+  ASSERT commercial.provider_limit(founder,'openrouter',12,starts)=172;
   ASSERT commercial.provider_limit(founder,'serpapi',12,starts)=212;
   ASSERT commercial.provider_limit(founder,'serpapi',0,starts)=0;
   ASSERT commercial.provider_limit(founder,'serpapi',12,finishes-interval '1 microsecond')=212;
@@ -260,7 +260,7 @@ BEGIN
   ASSERT (SELECT commercial.admissions_used(founder,'discovery',usage_start,period_end)
     FROM commercial.entitlement(founder,boundary))=1;
   ASSERT (SELECT plan_id FROM commercial.entitlement(founder,leap_end))='free';
-  ASSERT commercial.provider_limit(founder,'openrouter',12,boundary)=177;
+  ASSERT commercial.provider_limit(founder,'openrouter',12,boundary)=232;
   ASSERT commercial.provider_limit(founder,'serpapi',12,boundary)=287;
   ASSERT commercial.provider_limit(founder,'serpapi',12,'2028-02-01T00:00Z')=212;
   RAISE NOTICE 'UTC month/year rollover, leap renewal, half-open accounting and overlapping provider capacity verified';

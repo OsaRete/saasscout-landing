@@ -7,17 +7,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 assert.equal(process.env.MON01_DISPOSABLE, "1", "Explicit disposable opt-in required");
-const project = "saasscout-mon01-fresh";
+const billing = process.env.MON012_DISPOSABLE === "1";
+const project = billing ? "saasscout-mon012-fresh" : "saasscout-mon01-fresh";
+const expectedPort = billing ? "58732" : "58432";
 const container = `supabase_db_${project}`;
 const [identity] = JSON.parse(execFileSync("docker", ["inspect", container], { encoding: "utf8" }));
 assert.equal(identity.Config.Labels["com.supabase.cli.project"], project);
 assert.equal(identity.State.Running, true);
-assert.ok(identity.NetworkSettings.Ports["5432/tcp"].some((binding: { HostPort: string }) => binding.HostPort === "58432"));
+assert.ok(identity.NetworkSettings.Ports["5432/tcp"].some((binding: { HostPort: string }) => binding.HostPort === expectedPort));
 
 const psql = ["exec", container, "psql", "-U", "postgres", "-d", "postgres", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"];
 const run = promisify(execFile);
 const sql = async (statement: string) => (await run("docker", [...psql, "-c", statement], { timeout: 15_000 })).stdout.trim();
-assert.equal(await sql("SELECT max(version) FROM supabase_migrations.schema_migrations"), "20261214231316");
+assert.equal(await sql("SELECT max(version) FROM supabase_migrations.schema_migrations"), billing ? "20261215140235" : "20261214231316");
 
 const founder = randomUUID();
 const hash = () => createHash("sha256").update(randomUUID()).digest("hex");
@@ -93,3 +95,25 @@ try {
   writer.kill();
 }
 console.log("Admission waiting on entitlement revocation used the committed Free limit.");
+
+
+if (billing) {
+  const realm = "sandbox:acct_Concurrency";
+  const founder = randomUUID();
+  await sql(`INSERT INTO auth.users(id,email,aud,role,email_confirmed_at)
+    VALUES('${founder}','${founder}@mon012.example.test','authenticated','authenticated',now())`);
+  const leases = Array.from({ length: 8 }, () => randomUUID());
+  const result = await Promise.all(leases.map((lease) => sql(`SET ROLE service_role;
+    SELECT application_stripe_begin('${realm}','${founder}','${lease}',true) IS NOT NULL`)));
+  assert.equal(result.filter((value) => value === "t").length, 1);
+  const winner = leases[result.indexOf("t")];
+  const event = `evt_${randomUUID().replaceAll("-", "")}`;
+  await Promise.all(leases.map(() => sql(`SET ROLE service_role;
+    SELECT application_stripe_event('${realm}','${event}','invoice.paid',false)`)));
+  assert.equal(await sql(`SELECT count(*) FROM commercial.stripe_events WHERE realm='${realm}' AND event_ref='${event}'`), "1");
+  await sql(`SET ROLE service_role;
+    SELECT application_stripe_commit('${founder}','${winner}',NULL,'free',NULL,NULL,NULL,false,'[]','${event}')`);
+  assert.equal(await sql(`SET ROLE service_role;
+    SELECT application_stripe_event('${realm}','${event}','invoice.paid',false)`), "t");
+  console.log("Eight concurrent billing workers produced one lease and one durable delivery record.");
+}

@@ -232,3 +232,18 @@ test("recovery uses neutral messaging for unknown email and a delivery failure",
   expect(deliveryFailed).toBe(true);
   await expect(status).not.toContainText("Email delivery failed");
 });
+
+
+test("a paid plan selection continues after a confirmation link opens in another tab", async ({ page, context }) => {
+  const email = `billing-confirm-${randomUUID()}@example.test`;
+  await page.goto(`${app}/register?plan=starter`);
+  await expect(page.getByText("Review the Starter plan in Billing after signing in.")).toBeVisible();
+  await credentials(page, email, randomUUID());
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("status")).toContainText("Check your inbox for a confirmation link");
+  const confirmation = await mailLink(email, /confirm/i);
+  const confirming = await context.newPage();
+  await confirming.goto(confirmation);
+  await expect(confirming).toHaveURL(`${app}/billing?plan=starter`);
+  await expect(confirming.getByRole("heading", { name: "Free plan" })).toBeVisible();
+});

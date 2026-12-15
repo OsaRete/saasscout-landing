@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useId, useState } from "react";
 import { Badge, Button, Field, SelectInput } from "@/components/ui";
 import { useValidationCapabilities } from "./release-capabilities";
@@ -103,7 +104,7 @@ export function MethodPicker({
               {available && remaining !== undefined && (
                 <p className="mt-3 text-sm text-slate-300">
                   {remaining === 0
-                    ? "Experiment allowance reached for this method."
+                    ? <>Experiment allowance reached for this method. <Link href="/billing" className="text-violet-200 underline">Review plan allowances</Link></>
                     : `${remaining} experiment${remaining === 1 ? "" : "s"} left across your account`}
                 </p>
               )}

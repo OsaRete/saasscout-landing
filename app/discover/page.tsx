@@ -469,9 +469,17 @@ export default function DiscoverPage() {
                 </span>
               </p>
 
-              {capabilities && capabilities.entitlement.plan !== "free" && capabilities.entitlement.discovery.remaining !== null && (
+              {capabilities && capabilities.entitlement.discovery.remaining !== null && (
                 <p className="mt-3 text-sm text-gray-400">
-                  {capabilities.entitlement.discovery.remaining} discoveries left this billing period
+                  {capabilities.entitlement.discovery.remaining} discoveries left {capabilities.entitlement.plan === "free" ? "this UTC month" : "this billing period"}
+                </p>
+              )}
+
+              {capabilities?.entitlement.discovery.remaining === 0 && (
+                <p className="mt-3 text-sm text-slate-300">
+                  Discovery allowance reached. {capabilities.entitlement.plan === "pro"
+                    ? "Your allowance renews with your paid period."
+                    : <Link href="/billing" className="text-violet-200 underline">View paid plans and allowances</Link>}
                 </p>
               )}
 

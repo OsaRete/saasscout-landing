@@ -369,6 +369,14 @@ function ScanPageContent() {
             )}
           </div>
 
+          {capabilities?.entitlement.scan.remaining === 0 && (
+            <p className="mt-4 text-sm text-slate-300">
+              Scan allowance reached. {capabilities.entitlement.plan === "pro"
+                ? "Your allowance renews with your paid period."
+                : <Link href="/billing" className="text-violet-200 underline">View paid plans and allowances</Link>}
+            </p>
+          )}
+
           <form onSubmit={handleSubmit} className="mt-10 grid gap-6">
             {researchContext && (
               <div className="rounded-xl border border-violet-500/30 p-4 text-sm text-violet-200">

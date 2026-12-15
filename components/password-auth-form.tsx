@@ -9,19 +9,24 @@ import {
   LOCAL_ORIGIN_MESSAGE,
   authCallbackUrl,
   authServiceUnavailable,
+  billingContinuation,
+  rememberBillingPlan,
 } from "@/lib/auth/browser-auth";
 import type { PublicBetaStatus } from "@/lib/auth/public-beta";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { planNames, type PaidPlan } from "@/lib/billing/types";
 
 export default function PasswordAuthForm({
   mode,
   betaStatus,
   sessionExpired = false,
+  billingPlan,
 }: {
   mode: "login" | "signup";
   betaStatus?: PublicBetaStatus;
   sessionExpired?: boolean;
+  billingPlan?: PaidPlan;
 }) {
   const router = useRouter();
   const signup = mode === "signup";
@@ -44,13 +49,18 @@ export default function PasswordAuthForm({
           setMessage(LOCAL_ORIGIN_MESSAGE);
           return;
         }
+        rememberBillingPlan();
         const { data, error } = await supabase.auth.signUp({
           ...credentials,
           options: { emailRedirectTo: redirectTo },
         });
 
-        if (data.session) router.replace("/dashboard");
+        if (data.session) {
+          rememberBillingPlan();
+          router.replace(billingContinuation(billingPlan));
+        }
         else if (!error || ["user_already_exists", "email_exists", "over_email_send_rate_limit"].includes(error.code ?? "")) {
+          if (!error && data.user) rememberBillingPlan(billingPlan, data.user.id);
           setPassword("");
           setMessage("Check your inbox for a confirmation link and open it in this browser. If you’ve already confirmed your email, sign in.");
         } else if (error.code === "weak_password") {
@@ -62,7 +72,10 @@ export default function PasswordAuthForm({
         }
       } else {
         const { error } = await supabase.auth.signInWithPassword(credentials);
-        if (!error) router.replace("/dashboard");
+        if (!error) {
+          rememberBillingPlan();
+          router.replace(billingContinuation(billingPlan));
+        }
         else if (error.code === "email_not_confirmed") setMessage("Verify your email before signing in. Check your inbox for the confirmation link.");
         else if (error.status === 429) setMessage("Too many attempts. Please wait and try again.");
         else if (authServiceUnavailable(error)) setMessage(AUTH_UNAVAILABLE);
@@ -87,6 +100,7 @@ export default function PasswordAuthForm({
         return;
       }
       if (await isGoogleAuthAvailable()) {
+        rememberBillingPlan(billingPlan);
         const { error } = await supabase.auth.signInWithOAuth({
           provider: "google",
           options: { redirectTo },
@@ -148,6 +162,8 @@ export default function PasswordAuthForm({
                     ? "Public Beta is currently closed. You can create an account, and you’ll need an active invitation to enter the workspace."
                     : "Beta availability is temporarily unavailable. You can create an account and check access after signing in."}
             </p>
+
+            {billingPlan && <p className="mt-3 text-sm text-violet-200">Review the {planNames[billingPlan]} plan in Billing after signing in.</p>}
 
             <button
               type="button"
@@ -219,7 +235,7 @@ export default function PasswordAuthForm({
             )}
 
             <Link
-              href={signup ? "/login" : "/register"}
+              href={`${signup ? "/login" : "/register"}${billingPlan ? `?plan=${billingPlan}` : ""}`}
               className="mt-6 inline-block text-sm text-violet-300 hover:text-violet-200"
             >
               {signup ? "Already have an account? Sign in" : "Don’t have an account? Create one"}
