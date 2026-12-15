@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/app/supabase";
+import { billingSupportEmail, recurringBillingTerms, refundTerms } from "@/lib/billing/policy";
 import { validationMethods } from "@/components/validation/methods";
 import { planNames, type BillingStatus, type BillingView, type PaidPlan, type Usage } from "@/lib/billing/types";
 
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const date = (value: string) => `${dateFormat.format(new Date(value))} UTC`;
+const monthlyPrice = (minor: number) => `USD ${minor / 100}/month`;
 const primary = "rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-50";
 const secondary = "rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-violet-100 hover:bg-white/5 disabled:opacity-50";
 const statusMessages: Record<BillingStatus, string> = {
@@ -33,10 +35,12 @@ function UsageCard({ title, usage }: { title: string; usage: Usage }) {
 export default function BillingWorkspace({ selectedPlan, returned, cancelled }: {
   selectedPlan?: PaidPlan; returned: boolean; cancelled: boolean;
 }) {
-  const [view, setView] = useState<BillingView>();
+  const [view, setView] = useState<BillingView & { prices: Record<PaidPlan, number> }>();
   const [auth, setAuth] = useState<"checking" | "signed_out" | "signed_in">("checking");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [cancellationOnly, setCancellationOnly] = useState(false);
+  const [cancelConfirmed, setCancelConfirmed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const query = selectedPlan ? `?plan=${selectedPlan}` : "";
 
@@ -50,7 +54,7 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
         const { data: { session } } = await supabase.auth.getSession();
         if (controller.signal.aborted) return;
         setAuth(session ? "signed_in" : "signed_out");
-        if (!session) { setView(undefined); return; }
+        if (!session) { setView(undefined); setCancellationOnly(false); return; }
         const response = await fetch("/api/billing", {
           headers: { Authorization: `Bearer ${session.access_token}` },
           signal: controller.signal,
@@ -59,10 +63,12 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
         if (controller.signal.aborted) return;
         if (!response.ok) {
           if (response.status === 401 || response.status === 403) setView(undefined);
+          setCancellationOnly(response.status === 403);
           setError(data.error ?? "Billing details are temporarily unavailable.");
           return;
         }
-        setView(data as BillingView);
+        setCancellationOnly(false);
+        setView(data);
         if (attempts++ < 18 && (data.billingStatus === "pending" ||
             returned && ["free", "checkout"].includes(data.billingStatus))) {
           timer = setTimeout(load, 2_000);
@@ -90,11 +96,23 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
       const result = await response.json();
       if (!response.ok) { setError(result.error ?? "Billing is temporarily unavailable."); return; }
       if (result.url) { window.location.assign(result.url); return; }
+      if (action === "cancel") {
+        setCancelConfirmed(true);
+        if (cancellationOnly) return;
+      } else if (action === "resume") {
+        setCancelConfirmed(false);
+      }
       setRefresh((current) => current + 1);
     } catch {
       setError("Billing is temporarily unavailable. Please try again.");
     } finally {
       setBusy("");
+    }
+  }
+
+  function requestCancellation() {
+    if (window.confirm("Cancel renewal? You keep paid access through the end of any verified paid period. Use billing support for a refund request.")) {
+      void act("cancel");
     }
   }
 
@@ -111,6 +129,7 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
         </div>
         <Link href="/pricing" className={secondary}>Compare plans</Link>
       </header>
+      {cancelConfirmed && <p role="status" className="mt-6 text-slate-200">Renewal is cancelled. Any verified paid period continues through its end date.</p>}
       {error && <p role="alert" className="mt-6 rounded-xl border border-amber-400/30 p-4 text-amber-100">{error}</p>}
       {auth === "checking" && !error && <p role="status" className="mt-8">Loading billing…</p>}
       {auth === "signed_out" && (
@@ -127,6 +146,7 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
         <>
           <section className="mt-8 rounded-2xl border border-white/10 bg-[#0B1020] p-6">
             <h2 className="text-2xl font-semibold">{planNames[plan]} plan</h2>
+            <p className="mt-2 text-sm text-slate-300">{plan === "free" ? "No payment method required." : monthlyPrice(view.prices[plan])}</p>
             <p role="status" className="mt-2 text-slate-200">{awaitingPayment ? statusMessages.pending : statusMessages[view.billingStatus]}</p>
             {plan !== "free" && <p className="mt-2 text-sm text-slate-300">Verified access through {date(view.entitlement.periodEnd)}.</p>}
             {view.billingStatus === "payment_failed" && (
@@ -155,11 +175,11 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
             <h2 id="plan-changes" className="text-xl font-semibold">Plan changes</h2>
             {plan === "free" && !view.hasSubscription && view.purchasingEnabled && !view.purchaseAvailableAt && (
               <>
-                <p className="mt-2 text-sm text-slate-300">Monthly USD subscriptions renew until you cancel. Stripe will show the total before you pay.</p>
+                <p className="mt-2 text-sm text-slate-300">Stripe will show the recurring amount and collect your card before you subscribe.</p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   {(["starter", "pro"] as const).map((option) => (
                     <button key={option} className={option === selectedPlan ? primary : secondary} disabled={!!busy} onClick={() => void act("checkout", option)}>
-                      {view.billingStatus === "checkout" && option === selectedPlan ? "Continue with" : "Choose"} {planNames[option]}
+                      {view.billingStatus === "checkout" && option === selectedPlan ? "Continue with" : "Choose"} {planNames[option]} · {monthlyPrice(view.prices[option])}
                     </button>
                   ))}
                 </div>
@@ -172,18 +192,26 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
               <div className="mt-4 flex flex-wrap gap-3">
                 {plan === "starter" && !view.nextPlan && view.purchasingEnabled && view.billingStatus === "active" &&
                   <button className={primary} disabled={!!busy} onClick={() => {
-                    if (window.confirm("Upgrade to Pro at USD 39 per month? Stripe will charge the prorated difference for this period. Your renewal date stays the same.")) void act("upgrade");
+                    if (window.confirm(`Upgrade to Pro at ${monthlyPrice(view.prices.pro)}? Stripe will charge the prorated difference for this period, then renew monthly unless cancelled. Your renewal date stays the same.`)) void act("upgrade");
                   }}>Upgrade to Pro</button>}
                 {plan === "pro" && !view.nextPlan && view.billingStatus === "active" &&
                   <button className={secondary} disabled={!!busy} onClick={() => void act("downgrade")}>Schedule Starter at renewal</button>}
                 {view.nextPlan === "free"
                   ? <button className={secondary} disabled={!!busy} onClick={() => void act("resume")}>Resume renewal</button>
-                  : <button className={secondary} disabled={!!busy} onClick={() => {
-                    if (window.confirm("Cancel renewal? Verified access continues through your paid period.")) void act("cancel");
-                  }}>Cancel at period end</button>}
+                  : !cancelConfirmed && <button className={secondary} disabled={!!busy} onClick={requestCancellation}>Cancel at period end</button>}
               </div>
             )}
             {busy && <p role="status" className="mt-3 text-sm text-slate-300">Updating billing…</p>}
+          </section>
+
+          <section aria-labelledby="billing-policy" className="mt-6 rounded-2xl border border-white/10 bg-[#0B1020] p-6">
+            <h2 id="billing-policy" className="text-xl font-semibold">Cancellation and refunds</h2>
+            <p className="mt-2 text-sm text-slate-300">{recurringBillingTerms}</p>
+            <p className="mt-2 text-sm text-slate-300">{refundTerms}</p>
+            <div className="mt-3 flex flex-wrap gap-4 text-sm">
+              <a href={`mailto:${billingSupportEmail}?subject=SaaSScout%20refund%20request`} className="text-violet-200 underline">Request a refund by email</a>
+              <Link href="/terms#billing" className="text-violet-200 underline">Billing terms</Link>
+            </div>
           </section>
 
           <section aria-labelledby="research-usage" className="mt-8">
@@ -213,6 +241,9 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
       )}
       {auth === "signed_in" && !view && error && (
         <button className={`${secondary} mt-4`} onClick={() => { setError(""); setRefresh((current) => current + 1); }}>Retry</button>
+      )}
+      {auth === "signed_in" && cancellationOnly && !cancelConfirmed && (
+        <button className={`${secondary} mt-4`} disabled={!!busy} onClick={requestCancellation}>Cancel at period end</button>
       )}
     </main>
   );

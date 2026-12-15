@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { BillingError, billingConfig, hostedUrl, stripeApiVersion } from "../lib/billing/config.ts";
+import { recurringCheckoutTerms } from "../lib/billing/operations.ts";
+import { voluntaryRefundWindow } from "../lib/billing/policy.ts";
 import { rawBody, readObject } from "../lib/billing/http.ts";
 import { bindCompletedCheckout, reconcileCustomer } from "../lib/billing/reconcile.ts";
 import { invoiceSettlement } from "../lib/billing/stripe-facts.ts";
@@ -63,6 +65,30 @@ test("Stripe SDK verifies the original bytes, version, mode, and timestamp", () 
   }
 });
 
+test("hosted Checkout requests a card and discloses recurring billing and refunds", () => {
+  const terms = recurringCheckoutTerms();
+  assert.deepEqual(terms.allowed_payment_method_types, ["card"]);
+  assert.equal(terms.payment_method_collection, "always");
+  assert.match(terms.custom_text?.submit?.message ?? "", /monthly by card in USD.*renew automatically/);
+  assert.match(terms.custom_text?.submit?.message ?? "", /7 calendar days.*statutory consumer rights/);
+});
+
+test("voluntary refund window uses trusted instants and includes the seven-day boundary", () => {
+  const paid = new Date("2026-12-01T23:59:59.950-03:00");
+  const boundary = new Date("2026-12-09T02:59:59.950Z");
+  for (const difference of [-1, 0, 1]) {
+    const receipt = new Date(boundary.getTime() + difference);
+    assert.deepEqual(voluntaryRefundWindow(paid, receipt), { deadline: boundary, withinWindow: difference <= 0 });
+  }
+  // Daylight-saving and later operator processing cannot change the result.
+  const notice = new Date("2026-03-15T01:29:59-04:00");
+  const spring = new Date("2026-03-08T00:30:00-05:00");
+  assert.equal(voluntaryRefundWindow(spring, notice)?.withinWindow, true);
+  assert.equal(voluntaryRefundWindow(paid, new Date("2026-12-15T00:00:00Z"))?.withinWindow, false);
+  assert.equal(voluntaryRefundWindow(paid, new Date("2026-11-30T00:00:00Z")), null);
+  assert.equal(voluntaryRefundWindow(new Date(NaN), boundary), null);
+});
+
 const list = <T>(data: T[]) => ({ data, has_more: false });
 const now = () => Math.floor(Date.now() / 1000);
 const monthly = 30 * 86400;
@@ -77,6 +103,15 @@ function fixture(initial: PaidPlan = "starter") {
   let invoiceId = 0;
   let disputed = false;
   let refunded = 0;
+  const invoiceRefunds = new Map<string, number>();
+  let cancelCalls = 0;
+  let endedAt: number | null = null;
+  let method = "card";
+  let cancelFailure = false;
+  let recurringSettings: Stripe.Subscription.PaymentSettings = {
+    payment_method_types: ["card"], save_default_payment_method: "on_subscription", payment_method_options: null,
+  };
+  let settingsUpdates = 0;
   let exception = false;
   let plan = initial;
   let range = { start, end: start + monthly };
@@ -116,7 +151,7 @@ function fixture(initial: PaidPlan = "starter") {
   function object() {
     return {
       id: subscription, customer, livemode: false, currency: "usd", collection_method: "charge_automatically",
-      latest_invoice: invoices[0]?.id, status: paidState, pending_update: pending ? {} : null,
+      latest_invoice: invoices[0]?.id, status: paidState, ended_at: endedAt, payment_settings: recurringSettings, pending_update: pending ? {} : null,
       cancel_at_period_end: cancel, schedule: scheduled ? "sub_sched_Next" : null,
       items: list([{
         id: "si_One", current_period_start: range.start, current_period_end: range.end, quantity: 1,
@@ -127,7 +162,27 @@ function fixture(initial: PaidPlan = "starter") {
     };
   }
   config.stripe = {
-    subscriptions: { list: async () => list([object()]), retrieve: async () => object() },
+    subscriptions: {
+      list: async () => list([object()]), retrieve: async () => object(),
+      update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
+        assert.equal(id, subscription);
+        assert.deepEqual(params, {
+          payment_settings: { payment_method_types: ["card"], save_default_payment_method: "on_subscription" },
+        });
+        recurringSettings = { ...recurringSettings, payment_method_types: ["card"], save_default_payment_method: "on_subscription" };
+        settingsUpdates++;
+        return object();
+      },
+      cancel: async (id: string, params: Stripe.SubscriptionCancelParams) => {
+        assert.equal(id, subscription);
+        assert.deepEqual(params, { invoice_now: false, prorate: false });
+        cancelCalls++;
+        if (cancelFailure) throw new Error("Temporary cancellation failure");
+        paidState = "canceled";
+        endedAt = now();
+        return object();
+      },
+    },
     checkout: { sessions: { list: async () => list([]) } },
     invoices: {
       list: async () => list(invoices),
@@ -140,15 +195,22 @@ function fixture(initial: PaidPlan = "starter") {
       list: async ({ invoice }: { invoice: string }) => {
         const verified = invoices.find((entry) => entry.id === invoice)!;
         const amount = verified.amount_paid;
+        const refund = invoiceRefunds.get(invoice) ?? refunded;
         return list([{ invoice, livemode: false, currency: "usd", amount_paid: amount, status: "paid",
-          payment: { type: "payment_intent", payment_intent: { id: "pi_Paid", customer, livemode: false, currency: "usd",
-            status: "succeeded", latest_charge: { id: "ch_Paid", customer, paid: true, captured: true,
-              livemode: false, currency: "usd", payment_intent: "pi_Paid", amount_captured: amount,
-              amount_refunded: refunded === 1 ? 1 : refunded ? amount : 0, refunded: refunded > 1, disputed } } },
+          payment: { type: "payment_intent", payment_intent: { id: `pi_${invoice}`, customer, livemode: false, currency: "usd",
+            status: "succeeded", payment_method: "pm_Recurring", latest_charge: { id: `ch_${invoice}`, customer, paid: true, captured: true,
+              livemode: false, currency: "usd", payment_intent: `pi_${invoice}`, amount_captured: amount,
+              payment_method: "pm_Recurring", payment_method_details: { type: method },
+              amount_refunded: refund === 1 ? 1 : refund ? amount : 0, refunded: refund > 1, disputed } } },
         }]);
       },
     },
-    refunds: { list: async () => list(exception ? [{ status: "pending" }] : []) },
+    refunds: { list: async ({ charge }: { charge: string }) => {
+      if (exception) return list([{ status: "pending" }]);
+      const invoice = invoices.find((entry) => charge === `ch_${entry.id}`)!;
+      const refund = invoiceRefunds.get(invoice.id) ?? refunded;
+      return list(refund ? [{ status: "succeeded", charge, currency: "usd", amount: refund === 1 ? 1 : invoice.amount_paid }] : []);
+    } },
     disputes: { list: async () => list(disputed ? [{ status: "needs_response" }] : []) },
     subscriptionSchedules: { retrieve: async () => ({
       livemode: false, customer, subscription,
@@ -157,31 +219,51 @@ function fixture(initial: PaidPlan = "starter") {
   } as unknown as Stripe;
   const work = {
     account: { customer },
-    context: async () => ({ trusted, periods: stored.filter((period) => Date.parse(period.end) > Date.now()) }),
+    context: async (_sub: string, refundInvoices: string[]) => ({
+      trusted, periods: stored.filter((period) => Date.parse(period.end) > Date.now() ||
+        refundInvoices.includes(period.base) || (period.upgrade && refundInvoices.includes(period.upgrade))),
+    }),
     bindCheckout: async () => false,
     commit: async (_sub: string, state: BillingProjection, proofs: PeriodProof[], event?: string) => {
       projection = state;
-      stored = proofs;
+      stored = [...new Map([...stored, ...proofs].map((proof) => [proof.start, proof])).values()];
       if (event) seen.add(event);
     },
   } as unknown as BillingWork;
   return {
     config, work, start, invoice, object, seen,
-    effective: () => stored.find((proof) => proof.state === "confirmed")?.plan ?? "free",
+    effective: () => {
+      const current = stored.find((proof) => proof.state === "confirmed" &&
+        Date.parse(proof.start) <= Date.now() && Date.parse(proof.end) > Date.now());
+      return current?.starterCoverage ? "starter" : current?.plan ?? "free";
+    },
     proofs: () => stored,
     status: () => projection,
     setPlan: (value: PaidPlan) => { plan = value; },
-    setStatus: (value: Stripe.Subscription.Status) => { paidState = value; },
+    setStatus: (value: Stripe.Subscription.Status) => {
+      paidState = value;
+      endedAt = value === "canceled" ? now() : null;
+    },
     pending: (value: boolean) => { pending = value; },
     cancel: (value: boolean) => { cancel = value; },
     schedule: () => { scheduled = true; },
     trusted: (value: boolean) => { trusted = value; },
-    refund: (value: number) => { refunded = value; },
+    refund: (value: number, invoice?: Stripe.Invoice) => {
+      if (invoice) invoiceRefunds.set(invoice.id, value);
+      else refunded = value;
+    },
+    setMethod: (value: string) => { method = value; },
+    failCancel: () => { cancelFailure = true; },
+    recoverCancel: () => { cancelFailure = false; },
+    cancellations: () => cancelCalls,
+    preferAlternative: () => { recurringSettings = { ...recurringSettings, payment_method_types: ["card", "pix"] }; },
+    settingsUpdates: () => settingsUpdates,
     dispute: (value: boolean) => { disputed = value; },
     refundPending: () => { exception = true; },
     transportFailure: (value: boolean) => { fail = value; },
-    renewal: () => { range = { start: now() - 30, end: now() - 30 + monthly }; },
-    reconcile: (event?: string, canConfirm?: boolean) => reconcileCustomer(config, work, catalog, event, canConfirm),
+    renewal: (boundary = now() - 30) => { range = { start: boundary, end: boundary + monthly }; },
+    reconcile: (event?: string, canConfirm?: boolean, refundInvoices?: string[]) =>
+      reconcileCustomer(config, work, catalog, event, canConfirm, refundInvoices),
   };
 }
 
@@ -313,3 +395,128 @@ test("open payment exceptions block new coverage and transient failures leave de
   await f.reconcile();
   assert.equal(f.effective(), "free");
 });
+
+
+test("card payment proof rejects non-card settlement on a subscription invoice", async () => {
+  const f = fixture();
+  f.invoice("starter");
+  f.setMethod("pix");
+  await f.reconcile();
+  assert.equal(f.effective(), "free");
+  f.setMethod("card");
+  await f.reconcile();
+  assert.equal(f.effective(), "starter");
+});
+
+test("verified subscriptions constrain future invoices to their Stripe-managed card", async () => {
+  const f = fixture();
+  f.preferAlternative();
+  f.invoice("starter");
+  await f.reconcile();
+  await f.reconcile();
+  assert.equal(f.effective(), "starter");
+  assert.equal(f.settingsUpdates(), 1);
+  assert.deepEqual(f.object().payment_settings.payment_method_types, ["card"]);
+});
+
+test("a full monthly refund stops renewal and retries a failed Stripe cancellation", async () => {
+  const f = fixture();
+  const initial = f.invoice("starter");
+  await f.reconcile();
+  f.refund(2, initial);
+  f.failCancel();
+  await assert.rejects(f.reconcile("evt_Refund"), /Temporary cancellation failure/);
+  assert.equal(f.effective(), "free");
+  assert.equal(f.seen.has("evt_Refund"), false);
+  f.recoverCancel();
+  await f.reconcile("evt_Refund");
+  assert.equal(f.status()?.hasSubscription, false);
+  assert.equal(f.cancellations(), 2);
+  await f.reconcile("evt_Duplicate");
+  assert.equal(f.cancellations(), 2);
+});
+
+test("renewal paid before a delayed prior-period refund keeps coverage without another renewal", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T10:00:00Z") });
+  const f = fixture();
+  const initial = f.invoice("starter");
+  await f.reconcile();
+  const boundary = f.start + monthly;
+  t.mock.timers.setTime((boundary + 45) * 1000);
+  f.renewal(boundary);
+  const renewal = f.invoice("starter");
+  await f.reconcile();
+  assert.equal(f.effective(), "starter");
+  f.refund(2, initial);
+  await f.reconcile("evt_OlderRefund", true, [initial.id]);
+  assert.equal(f.proofs().find((proof) => proof.base === initial.id)?.state, "revoked");
+  assert.equal(f.proofs().find((proof) => proof.base === renewal.id)?.state, "confirmed");
+  assert.equal(f.effective(), "starter");
+  assert.equal(f.status()?.hasSubscription, false);
+  assert.equal(f.cancellations(), 1);
+});
+
+test("a full refund of the current renewal withholds the renewed period and stops subsequent charges", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T10:00:00Z") });
+  const f = fixture();
+  f.invoice("starter");
+  await f.reconcile();
+  const boundary = f.start + monthly;
+  t.mock.timers.setTime((boundary + 45) * 1000);
+  f.renewal(boundary);
+  const renewal = f.invoice("starter");
+  await f.reconcile();
+  f.refund(2, renewal);
+  await f.reconcile("evt_RenewalRefund", true, [renewal.id]);
+  assert.equal(f.effective(), "free");
+  assert.equal(f.status()?.hasSubscription, false);
+  assert.equal(f.cancellations(), 1);
+});
+
+test("period-end cancellation retains coverage to the boundary and rejects a later renewal", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-15T10:00:00Z") });
+  const f = fixture();
+  f.invoice("starter");
+  f.cancel(true);
+  await f.reconcile();
+  assert.equal(f.status()?.nextPlan, "free");
+  assert.equal(f.effective(), "starter");
+
+  const boundary = f.start + monthly;
+  t.mock.timers.setTime(boundary * 1000);
+  f.setStatus("canceled");
+  f.renewal(boundary);
+  f.invoice("starter");
+  await f.reconcile("evt_Canceled");
+  assert.equal(f.effective(), "free");
+  assert.equal(f.status()?.hasSubscription, false);
+});
+
+for (const observedUpgrade of [false, true]) {
+  test(`an upgrade-only refund preserves independently paid Starter coverage (Pro observed: ${observedUpgrade})`, async () => {
+    const f = fixture();
+    const initial = f.invoice("starter");
+    await f.reconcile();
+    f.setPlan("pro");
+    const adjustment = f.invoice("pro", "paid", true);
+    if (observedUpgrade) {
+      await f.reconcile();
+      assert.equal(f.effective(), "pro");
+    }
+    f.refund(2, adjustment);
+    await f.reconcile("evt_UpgradeRefund");
+    await f.reconcile("evt_Duplicate");
+    assert.equal(f.effective(), "starter");
+    assert.equal(f.cancellations(), 0);
+    assert.equal(f.proofs().length, 1);
+    assert.equal(f.proofs()[0].start, iso(f.start));
+    assert.equal(f.proofs()[0].end, iso(f.start + monthly));
+    assert.equal(f.proofs()[0].base, initial.id);
+    assert.equal(f.proofs()[0].upgrade, adjustment.id);
+    assert.equal(Boolean(f.proofs()[0].starterCoverage), observedUpgrade);
+    f.refund(2, initial);
+    await f.reconcile("evt_BaseRefund");
+    assert.equal(f.effective(), "free");
+    assert.equal(f.cancellations(), 1);
+  });
+}

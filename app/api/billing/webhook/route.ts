@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     const context = await eventCustomer(config, event);
     const user = context?.customer ? await findAccount(config, null, context.customer) : null;
     if (user) {
-      await reconcileAccount(config, user, event.id, context?.exception);
+      await reconcileAccount(config, user, event.id, context?.exception, context?.refundPaymentIntent);
     } else {
       await recordEvent(config, event, true);
     }

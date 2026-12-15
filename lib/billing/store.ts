@@ -28,6 +28,7 @@ export type PeriodProof = {
   state: "confirmed" | "revoked";
   base: string;
   upgrade: string | null;
+  starterCoverage?: boolean;
   next?: "starter" | "free" | null;
 };
 
@@ -84,8 +85,8 @@ function billingWork(user: string, lease: string, account: Account) {
       }),
     updateException: (exception: string, open: boolean) =>
       rpc<void>("application_stripe_payment_exception", { ...identity, p_exception: exception, p_open: open }),
-    context: (subscription: string) => rpc<{ trusted: boolean; periods: PeriodProof[] }>("application_stripe_context", {
-      ...identity, p_subscription: subscription,
+    context: (subscription: string, refundInvoices: string[] = []) => rpc<{ trusted: boolean; periods: PeriodProof[] }>("application_stripe_context", {
+      ...identity, p_subscription: subscription, p_refund_invoices: refundInvoices,
     }),
     commit: (subscription: string | null, billing: BillingProjection | null, periods: PeriodProof[], event?: string) =>
       rpc<void>("application_stripe_commit", {

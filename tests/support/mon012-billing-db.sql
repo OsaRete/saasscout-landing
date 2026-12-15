@@ -18,6 +18,7 @@ DECLARE
   finishes timestamptz := starts+interval '30 days';
   proofs jsonb;
   view jsonb;
+  starter_proofs jsonb;
 BEGIN
   INSERT INTO auth.users(id,email,aud,role,email_confirmed_at,raw_user_meta_data) VALUES
     (founder,'stripe-founder@example.test','authenticated','authenticated',now(),'{"owner_administrator":true}'),
@@ -27,6 +28,7 @@ BEGIN
   ASSERT NOT has_function_privilege('authenticated','public.application_stripe_billing(uuid,text)','EXECUTE');
   ASSERT NOT has_function_privilege('authenticated','public.application_stripe_commit(uuid,uuid,text,text,text,timestamptz,text,boolean,jsonb,text)','EXECUTE');
   ASSERT NOT has_table_privilege('service_role','commercial.stripe_accounts','SELECT');
+  ASSERT NOT has_function_privilege('authenticated','public.application_stripe_context(uuid,uuid,text,text[])','EXECUTE');
   ASSERT NOT has_table_privilege('authenticated','commercial.stripe_period_proofs','INSERT');
   ASSERT NOT has_sequence_privilege('authenticated','commercial.stripe_checkouts_attempt_number_seq','USAGE');
   ASSERT NOT has_table_privilege('anon','commercial.stripe_events','SELECT');
@@ -87,6 +89,25 @@ BEGIN
   ASSERT view#>>'{entitlement,plan}'='pro' AND view#>>'{entitlement,discovery,remaining}'='39';
   ASSERT view#>>'{entitlement,validationPerMethod}'='30';
 
+  starter_proofs:=jsonb_set(proofs,'{0,starterCoverage}','true');
+  BEGIN
+    PERFORM public.application_stripe_commit(founder,lease,'sub_Founder','payment_exception',NULL,NULL,NULL,true,
+      jsonb_set(starter_proofs,'{0,upgrade}','"in_Unrelated"'),NULL);
+    RAISE EXCEPTION 'Unverified upgrade invoice changed paid access';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+  PERFORM public.application_stripe_commit(founder,lease,'sub_Founder','payment_exception',NULL,NULL,NULL,true,starter_proofs,NULL);
+  PERFORM public.application_stripe_commit(founder,lease,'sub_Founder','payment_exception',NULL,NULL,NULL,true,starter_proofs,NULL);
+  view:=public.application_stripe_billing(founder,realm);
+  ASSERT view#>>'{entitlement,plan}'='starter' AND view#>>'{entitlement,discovery,remaining}'='14';
+  ASSERT view#>>'{entitlement,validationPerMethod}'='10';
+  ASSERT (public.application_stripe_context(founder,lease,'sub_Founder',ARRAY['in_Upgrade'])#>>'{periods,0,starterCoverage}')::boolean;
+  ASSERT (view#>>'{entitlement,periodEnd}')::timestamptz=finishes;
+  RESET ROLE;
+  ASSERT commercial.provider_limit(founder,'openrouter',12,now())=172, 'Paid-period provider accounting changed';
+  SET LOCAL ROLE service_role;
+  PERFORM public.application_stripe_commit(founder,lease,'sub_Founder','active',NULL,NULL,NULL,true,proofs,NULL);
+
   BEGIN
     PERFORM public.application_stripe_commit(founder,lease,'sub_Founder','active',NULL,NULL,NULL,true,
       jsonb_set(proofs,'{0,end}',to_jsonb(finishes+interval '1 day')),NULL);
@@ -115,7 +136,7 @@ BEGIN
   END;
 
   RESET ROLE;
-  ASSERT (SELECT revision FROM commercial.paid_periods WHERE user_id=founder)=4;
+  ASSERT (SELECT revision FROM commercial.paid_periods WHERE user_id=founder)=6;
   ASSERT (SELECT count(*) FROM commercial.stripe_period_proofs WHERE user_id=founder)=1;
   ASSERT (SELECT count(*) FROM commercial.stripe_events e WHERE e.realm='sandbox:acct_Fixture' AND processed_at IS NOT NULL)=1;
 END;

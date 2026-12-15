@@ -1,4 +1,4 @@
-import { requireUser } from "../../_utils/auth";
+import { requireUser, requireVerifiedIdentity } from "../../_utils/auth";
 import { BillingError, billingConfig } from "@/lib/billing/config";
 import { billingFailure, json, readObject } from "@/lib/billing/http";
 import { customerPortal, manageSubscription, startCheckout } from "@/lib/billing/operations";
@@ -9,8 +9,8 @@ export const maxDuration = 60;
 
 export async function POST(request: Request, context: RouteContext<"/api/billing/[operation]">) {
   try {
-    const user = await requireUser(request);
     const { operation } = await context.params;
+    const user = await (operation === "cancel" ? requireVerifiedIdentity(request) : requireUser(request));
     const config = billingConfig();
     if (!config || (operation === "checkout" && !config.purchases)) {
       throw new BillingError("New subscriptions are currently unavailable.", 403);

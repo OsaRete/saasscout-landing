@@ -78,7 +78,7 @@ export function hasPendingRefund(refund: Stripe.Refund) {
   return refund.status === "pending" || refund.status === "requires_action";
 }
 
-export type Settlement = "paid" | "unpaid" | "exception";
+export type Settlement = "paid" | "unpaid" | "exception" | "refunded";
 export async function invoiceSettlement(config: BillingConfig, invoice: Stripe.Invoice, allowZero: boolean): Promise<Settlement> {
   if (invoice.status !== "paid" || invoice.amount_remaining !== 0 || (invoice.amount_paid_off_stripe ?? 0) > 0) return "unpaid";
   // A zero-due proration can be legitimately settled by a Stripe credit or
@@ -91,6 +91,7 @@ export async function invoiceSettlement(config: BillingConfig, invoice: Stripe.I
   }));
   let verified = 0;
   let retained = 0;
+  let exception = false;
   const verifiedCharges = new Map<string, number>();
   for (const entry of paid) {
     if (entry.livemode !== config.live || entry.currency !== "usd" || stripeId(entry.invoice) !== invoice.id ||
@@ -102,7 +103,9 @@ export async function invoiceSettlement(config: BillingConfig, invoice: Stripe.I
     const charge = intent.latest_charge;
     if (!charge || typeof charge === "string" || !charge.paid || !charge.captured || charge.livemode !== config.live ||
         charge.currency !== "usd" || stripeId(charge.customer) !== stripeId(invoice.customer) ||
-        stripeId(charge.payment_intent) !== intent.id || charge.amount_captured < entry.amount_paid) continue;
+        stripeId(charge.payment_intent) !== intent.id || charge.amount_captured < entry.amount_paid ||
+        charge.payment_method_details?.type !== "card" || !stripeId(intent.payment_method) ||
+        stripeId(charge.payment_method) !== stripeId(intent.payment_method)) continue;
     const credited = verifiedCharges.get(charge.id) ?? 0;
     if (credited + entry.amount_paid > charge.amount_captured) return "unpaid";
     verifiedCharges.set(charge.id, credited + entry.amount_paid);
@@ -110,13 +113,15 @@ export async function invoiceSettlement(config: BillingConfig, invoice: Stripe.I
       config.stripe.disputes.list({ charge: charge.id, limit: 10 }),
       config.stripe.refunds.list({ charge: charge.id, limit: 25 }),
     ]);
-    if (bounded(disputes).some(hasAdverseDispute) ||
-        bounded(refunds).some(hasPendingRefund)) return "exception";
+    const refundList = bounded(refunds);
+    const successfulRefunds = refundList.reduce((sum, refund) =>
+      refund.status === "succeeded" && refund.currency === "usd" && stripeId(refund.charge) === charge.id
+        ? sum + refund.amount : sum, 0);
     verified += entry.amount_paid;
-    if (!charge.refunded) {
-      retained += Math.max(0, Math.min(entry.amount_paid, charge.amount_captured - charge.amount_refunded - credited));
-    }
+    retained += Math.max(0, Math.min(entry.amount_paid, charge.amount_captured - successfulRefunds - credited));
+    exception ||= bounded(disputes).some(hasAdverseDispute) || refundList.some(hasPendingRefund);
   }
   if (verified < invoice.amount_paid) return "unpaid";
-  return retained > 0 ? "paid" : "exception";
+  if (retained === 0) return "refunded";
+  return exception ? "exception" : "paid";
 }

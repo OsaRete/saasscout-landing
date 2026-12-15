@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { billingSupportEmail, recurringBillingTerms, refundTerms } from "@/lib/billing/policy";
 import Link from "next/link";
 import { connection } from "next/server";
 import { getPublicBetaStatus } from "@/lib/auth/public-beta";
@@ -82,9 +83,13 @@ export default async function PricingPage() {
           <section>
             <h2 className="text-xl font-semibold">Monthly billing</h2>
             <p className="mt-2 text-slate-300">
-              Paid plans renew monthly in USD. Cancel renewal before your billing date to keep access through the end of the paid period.
-              Unused admissions expire at the period boundary. No automatic overage charges.
+              {recurringBillingTerms} Unused admissions expire at the period boundary. No automatic overage charges.
             </p>
+            <p className="mt-3 text-slate-300">{refundTerms}</p>
+            <div className="mt-3 flex flex-wrap gap-4 text-sm">
+              <a href={`mailto:${billingSupportEmail}?subject=SaaSScout%20refund%20request`} className="text-violet-200 underline">Request a refund by email</a>
+              <Link href="/terms#billing" className="text-violet-200 underline">Billing terms</Link>
+            </div>
           </section>
         </div>
       </div>

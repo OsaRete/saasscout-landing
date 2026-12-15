@@ -35,6 +35,7 @@ export async function eventCustomer(config: BillingConfig, event: Stripe.Event) 
     object: string;
     customer?: string | null;
     charge?: string | null;
+    payment_intent?: string | null;
     livemode?: boolean;
   };
   const stripe = config.stripe;
@@ -45,9 +46,14 @@ export async function eventCustomer(config: BillingConfig, event: Stripe.Event) 
     if (!chargeRef) return null;
     const charge = await stripe.charges.retrieve(chargeRef);
     if (charge.livemode !== config.live) throw new BillingError("Incompatible Stripe charge.", 400);
-    return { customer: stripeId(charge.customer), exception: object.id };
+    return {
+      customer: stripeId(charge.customer), exception: object.id,
+      refundPaymentIntent: object.object === "refund" ? stripeId(charge.payment_intent) : null,
+    };
   }
   // The authentic event locates the customer; the account lease and fresh
   // Stripe reads determine every entitlement update.
-  return { customer: stripeId(object.customer) };
+  return { customer: stripeId(object.customer),
+    refundPaymentIntent: event.type === "charge.refunded" ? stripeId(object.payment_intent) : null };
+
 }

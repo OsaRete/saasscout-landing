@@ -1,9 +1,10 @@
 import "server-only";
 import type Stripe from "stripe";
+import { billingSupportEmail, recurringBillingTerms, refundTerms } from "./policy.ts";
 import { BillingError, hostedUrl, stripeId, verifyStripeAccount, type BillingConfig } from "./config.ts";
-import { bindCompletedCheckout, customerSubscriptions, ended, reconcileCustomer } from "./reconcile.ts";
+import { bindCompletedCheckout, customerSubscriptions, ended, reconcileCustomer, trustedSubscription } from "./reconcile.ts";
 import { billingCatalog, billingView, findAccount, withBillingWork, type BillingWork, type CheckoutAttempt } from "./store.ts";
-import { belongsToInvoice, hasAdverseDispute, hasPendingRefund, verifySalePrice } from "./stripe-facts.ts";
+import { belongsToInvoice, bounded, hasAdverseDispute, hasPendingRefund, verifySalePrice } from "./stripe-facts.ts";
 import type { CommercialCatalog, PaidPlan } from "./types.ts";
 
 const manage = () => new BillingError("Manage your existing subscription from Billing.", 409);
@@ -33,13 +34,23 @@ async function ensureCustomer(config: BillingConfig, work: BillingWork) {
   return customer.id;
 }
 
+const checkoutPolicy = "seven-day-refunds";
+
+export function recurringCheckoutTerms() {
+  return {
+    allowed_payment_method_types: ["card"],
+    payment_method_collection: "always",
+    custom_text: { submit: { message: `${recurringBillingTerms} ${refundTerms} Request a refund at ${billingSupportEmail}.` } },
+  } satisfies Pick<Stripe.Checkout.SessionCreateParams, "allowed_payment_method_types" | "payment_method_collection" | "custom_text">;
+}
+
 async function createSession(config: BillingConfig, work: BillingWork, customer: string, attempt: CheckoutAttempt, price: string) {
   const session = await config.stripe.checkout.sessions.create({
-    customer, mode: "subscription", allowed_payment_method_types: ["card"],
+    customer, mode: "subscription", ...recurringCheckoutTerms(),
     line_items: [{ price, quantity: 1 }],
     subscription_data: { billing_mode: { type: "classic" } },
     expires_at: Math.floor(Date.parse(attempt.expires_at) / 1000),
-    metadata: { saasscout_checkout: attempt.id },
+    metadata: { saasscout_checkout: attempt.id, saasscout_policy: checkoutPolicy },
     success_url: `${settings(config)}?checkout=returned`,
     cancel_url: `${settings(config)}?checkout=cancelled`,
   }, { idempotencyKey: `saasscout-checkout-${attempt.id}` });
@@ -77,7 +88,7 @@ export async function startCheckout(config: BillingConfig, user: string, plan: P
         throw new BillingError("Checkout could not be verified.");
       }
       const lines = await config.stripe.checkout.sessions.listLineItems(session.id, { limit: 2 });
-      if (existing?.plan === plan && !lines.has_more && lines.data.length === 1 &&
+      if (existing?.plan === plan && session.metadata?.saasscout_policy === checkoutPolicy && !lines.has_more && lines.data.length === 1 &&
           stripeId(lines.data[0].price) === price && lines.data[0].quantity === 1) {
         return hostedUrl(session.url, "checkout.stripe.com");
       }
@@ -134,11 +145,22 @@ async function refreshPaymentExceptions(config: BillingConfig, work: BillingWork
   return !hasOpen;
 }
 
-export async function reconcileAccount(config: BillingConfig, user: string, event?: string, eventException?: string) {
+export async function reconcileAccount(config: BillingConfig, user: string, event?: string,
+  eventException?: string, refundPaymentIntent?: string | null) {
   const catalog = await billingCatalog();
-  return withBillingWork(config, user, false, async (work) =>
-    reconcileCustomer(config, work, catalog, event, await refreshPaymentExceptions(config, work, eventException)),
-  );
+  return withBillingWork(config, user, false, async (work) => {
+    const [canConfirm, refundPayments] = await Promise.all([
+      refreshPaymentExceptions(config, work, eventException),
+      refundPaymentIntent ? config.stripe.invoicePayments.list({
+        payment: { type: "payment_intent", payment_intent: refundPaymentIntent }, status: "paid", limit: 10,
+      }).then(bounded) : [],
+    ]);
+    const refundInvoices = refundPayments.flatMap((payment) => {
+      const id = stripeId(payment.invoice);
+      return payment.livemode === config.live && id ? [id] : [];
+    });
+    return reconcileCustomer(config, work, catalog, event, canConfirm, refundInvoices);
+  });
 }
 
 async function scheduleDowngrade(config: BillingConfig, subscription: Stripe.Subscription,
@@ -171,12 +193,38 @@ async function scheduleDowngrade(config: BillingConfig, subscription: Stripe.Sub
   }, { idempotencyKey: `${operation}-${schedule.id}` });
 }
 
+async function cancelRenewal(config: BillingConfig, work: BillingWork) {
+  const customer = work.account.customer;
+  if (!customer) throw new BillingError("There is no active subscription to manage.", 409);
+  const open = (await customerSubscriptions(config, customer)).filter((subscription) => !ended(subscription));
+  if (open.length !== 1 || stripeId(open[0].customer) !== customer ||
+      open[0].livemode !== config.live || !(await trustedSubscription(config, work, open[0])).trusted) {
+    throw new BillingError("There is no verified subscription to cancel.", 409);
+  }
+
+  const subscription = open[0];
+  if (subscription.cancel_at_period_end) return;
+  const schedule = stripeId(subscription.schedule);
+  if (schedule) {
+    await config.stripe.subscriptionSchedules.release(schedule, {}, { idempotencyKey: `saasscout-cancel-${schedule}` });
+  }
+  const updated = await config.stripe.subscriptions.update(subscription.id, {
+    cancel_at_period_end: true,
+    proration_behavior: "none",
+  });
+  if (!updated.cancel_at_period_end && updated.status !== "canceled") throw new BillingError("Stripe could not confirm cancellation.");
+}
+
 export type ManagementAction = "upgrade" | "downgrade" | "cancel" | "resume" | "pay";
 
 export async function manageSubscription(config: BillingConfig, user: string, action: ManagementAction) {
   if (action === "upgrade" && !config.purchases) throw new BillingError("Paid upgrades are currently unavailable.", 403);
   if (!await findAccount(config, user, null)) throw new BillingError("There is no active subscription to manage.", 404);
   await verifyStripeAccount(config);
+  if (action === "cancel") {
+    await withBillingWork(config, user, false, (work) => cancelRenewal(config, work));
+    return {};
+  }
   const catalog = await billingCatalog();
   return withBillingWork(config, user, false, async (work) => {
     const canConfirm = await refreshPaymentExceptions(config, work);
@@ -207,12 +255,6 @@ export async function manageSubscription(config: BillingConfig, user: string, ac
       } else {
         throw new BillingError("This change is unavailable for the current subscription.", 409);
       }
-    } else if (action === "cancel" && nextPlan !== "free") {
-      const schedule = stripeId(subscription.schedule);
-      if (schedule) await stripe.subscriptionSchedules.release(schedule, {}, { idempotencyKey: `${operation}-${schedule}` });
-      // Setting the same value is idempotent; a fresh HTTP request may follow
-      // a cancellation reversal during the same invoice and period.
-      await stripe.subscriptions.update(subscription.id, { cancel_at_period_end: true });
     } else if (action === "resume" && nextPlan === "free") {
       await stripe.subscriptions.update(subscription.id, { cancel_at_period_end: false });
     }
