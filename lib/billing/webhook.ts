@@ -39,7 +39,10 @@ export async function eventCustomer(config: BillingConfig, event: Stripe.Event) 
     livemode?: boolean;
   };
   const stripe = config.stripe;
-  if (object.livemode !== config.live) throw new BillingError("Incompatible Stripe object.", 400);
+  // Stripe Refund objects rely on their signed event and linked Charge for mode.
+  if ((object.object !== "refund" || object.livemode !== undefined) && object.livemode !== config.live) {
+    throw new BillingError("Incompatible Stripe object.", 400);
+  }
 
   if (object.object === "dispute" || object.object === "refund") {
     const chargeRef = stripeId(object.charge);

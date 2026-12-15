@@ -87,9 +87,22 @@ The Playwright and provider suites used fixture copies with loopback addresses a
 
 ### Commercial policy update verification
 
-- `node --test tests/stripe-billing.test.ts` passed 22 focused tests. They exercised card proof, the inclusive seven-day boundary across offsets, delayed processing, refunded initial payments and renewals, upgrade fallback with and without a previously projected Pro period, and period-end cancellation.
+- `node --test tests/stripe-billing.test.ts` passed 23 focused tests. They exercised card proof, the inclusive seven-day boundary across offsets, delayed processing, refunded initial payments and renewals, upgrade fallback with and without a previously projected Pro period, and period-end cancellation.
 - The new migration applied to both existing isolated stacks. The billing, commercial entitlement, and Weekly SQL suites passed on both. The billing test confirmed that upgrade fallback retains the original paid boundary, usage, and historical provider headroom.
 - A signed loopback HTTP run verified Starter purchase and Pro upgrade, card-only renewal settings, self-service cancellation while Beta access was closed, refund replay, and restored Starter coverage after a full upgrade refund. The same fixture verified that refunding the original paid month stops the subscription and that overlapping Checkout remains blocked. Stripe transport and payment objects were synthetic.
 - The two focused Chromium Billing tests passed with the updated disclosures and support link. Production build passed. Lint and repository TypeScript reproduced the three inherited warnings and 164 inherited test-file diagnostics.
 
-**Real Sandbox acceptance remains open.** The secure ignored configuration file is present and owner confirmation is pending. No Sandbox account, product, price, Checkout, payment, hosted Portal, or Stripe-delivered event is recorded as verified. Production and real research-provider operations remain untouched.
+### Real Stripe Sandbox acceptance
+
+On December 15, 2026, the authorized Sandbox account and test key were verified before Stripe mutations. Stripe used API version `2026-11-18.endive`. The approved recurring USD prices were Starter `price_1UmyQM31TIKsBED60UwQdQLi` at 1900 minor units and Pro `price_1UmyQN31TIKsBED6wxxoxjIy` at 3900 minor units.
+
+| Scenario | Sandbox evidence |
+| --- | --- |
+| Hosted Checkout and Stripe-managed card | Subscription `sub_1UmyT431TIKsBED6E9dKlLqt` and paid invoice `in_1UmyT231TIKsBED6UCPoFRiv`. The default card belonged to the Stripe customer linked to the authenticated local account. Stripe was configured to invoice through card payments. Signed `invoice.paid` event `evt_1UmyT531TIKsBED6tlDOCkIM` committed Starter with 15 Discovery and 15 Scan admissions and 10 Validation experiments per method. |
+| Customer Portal and paid upgrade | The authenticated Stripe-hosted Portal opened. Paid invoice `in_1UmyTF31TIKsBED6W9tXyKNp` established Pro at the same boundary with 40 Discovery admissions. |
+| Upgrade-only refund | Refund `re_3UmyTF31TIKsBED60ZtaYK19` succeeded. The signed refund event `evt_3UmyTF31TIKsBED60cJFMkK5` restored Starter with its original billing end and allowances. Real Stripe Refund objects omit `livemode`. Verification uses the signed event and linked Charge. |
+| Period-end cancellation and original-payment refund | Signed subscription update `evt_1UmyTP31TIKsBED6kLyLl9tz` confirmed period-end cancellation, with Starter access continuing. Refund `re_3UmyT231TIKsBED60QKOnOtJ` succeeded. Signed events `evt_3UmyT231TIKsBED60yZw0HXI` and `evt_1UmyTX31TIKsBED6xWSkYl5X` were processed. The same paid period was revoked, Stripe confirmed the subscription cancelled, and overlapping Checkout was refused. |
+| Partial refund | On a separate hosted Starter purchase, refund `re_3UmyQc31TIKsBED61D8SYwHC` and signed event `evt_3UmyQc31TIKsBED61ERemLuu` preserved Starter, the original counting start and the paid-period revision. |
+| Real Stripe Test Clock | Clock `clock_1UmyS131TIKsBED6AzLbGH8b` settled card renewal `in_1UmyS731TIKsBED6FLJ2p6rk`. Stripe ended the subscription at its scheduled boundary and produced no additional invoice. Refund `re_3UmyS931TIKsBED60SvgUVOi` fully refunded that renewal. This was a Stripe-side simulation with a separate test customer. The local renewal projection and delayed-refund behavior were separately exercised in deterministic tests. |
+
+The disposable database recorded the signed events as processed and retained the original paid period with its invoice references and revocation revision. Concurrent Stripe deliveries that encountered the existing account lease returned a retry response. Both auxiliary Sandbox subscriptions created while verifying the integration were stopped. There were zero real transactions, production mutations or research-provider dispatches.

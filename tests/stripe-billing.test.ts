@@ -8,7 +8,7 @@ import { rawBody, readObject } from "../lib/billing/http.ts";
 import { bindCompletedCheckout, reconcileCustomer } from "../lib/billing/reconcile.ts";
 import { invoiceSettlement } from "../lib/billing/stripe-facts.ts";
 import type { BillingProjection, BillingWork, PeriodProof } from "../lib/billing/store.ts";
-import { billingEvents, parseBillingEvent } from "../lib/billing/webhook.ts";
+import { billingEvents, eventCustomer, parseBillingEvent } from "../lib/billing/webhook.ts";
 import type { CommercialCatalog, PaidPlan } from "../lib/billing/types.ts";
 
 const env = {
@@ -63,6 +63,20 @@ test("Stripe SDK verifies the original bytes, version, mode, and timestamp", () 
     const changed = JSON.stringify({ ...event, ...wrong });
     assert.throws(() => parseBillingEvent(config, Buffer.from(changed), sign(changed)), /Incompatible/);
   }
+});
+
+test("Stripe refund objects without livemode use the linked charge to verify the mode", async () => {
+  const config = billingConfig(env)!;
+  let live = false;
+  config.stripe = { charges: { retrieve: async () => ({
+    id: "ch_Fixture", livemode: live, customer: "cus_Fixture", payment_intent: "pi_Fixture",
+  }) } } as unknown as Stripe;
+  const event = { type: "refund.updated", data: { object: { id: "re_Fixture", object: "refund", charge: "ch_Fixture" } } } as unknown as Stripe.Event;
+  assert.deepEqual(await eventCustomer(config, event), {
+    customer: "cus_Fixture", exception: "re_Fixture", refundPaymentIntent: "pi_Fixture",
+  });
+  live = true;
+  await assert.rejects(eventCustomer(config, event), /Incompatible Stripe charge/);
 });
 
 test("hosted Checkout requests a card and discloses recurring billing and refunds", () => {
