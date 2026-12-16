@@ -79,10 +79,13 @@ test("Stripe refund objects without livemode use the linked charge to verify the
   await assert.rejects(eventCustomer(config, event), /Incompatible Stripe charge/);
 });
 
-test("hosted Checkout requests a card and discloses recurring billing and refunds", () => {
+test("hosted Checkout presents fixed USD card billing and discloses eligibility and refunds", () => {
   const terms = recurringCheckoutTerms();
   assert.deepEqual(terms.allowed_payment_method_types, ["card"]);
   assert.equal(terms.payment_method_collection, "always");
+  assert.equal(terms.currency, "usd");
+  assert.deepEqual(terms.adaptive_pricing, { enabled: false });
+  assert.match(terms.custom_text?.submit?.message ?? "", /Visa and Mastercard cards issued outside Brazil.*issuer approval.*Cards issued in Brazil/);
   assert.match(terms.custom_text?.submit?.message ?? "", /monthly by card in USD.*renew automatically/);
   assert.match(terms.custom_text?.submit?.message ?? "", /7 calendar days.*statutory consumer rights/);
 });

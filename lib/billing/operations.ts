@@ -1,6 +1,6 @@
 import "server-only";
 import type Stripe from "stripe";
-import { billingSupportEmail, recurringBillingTerms, refundTerms } from "./policy.ts";
+import { billingSupportEmail, recurringBillingTerms, refundTerms, usdCardEligibility } from "./policy.ts";
 import { BillingError, hostedUrl, stripeId, verifyStripeAccount, type BillingConfig } from "./config.ts";
 import { bindCompletedCheckout, customerSubscriptions, ended, reconcileCustomer, trustedSubscription } from "./reconcile.ts";
 import { billingCatalog, billingView, findAccount, withBillingWork, type BillingWork, type CheckoutAttempt } from "./store.ts";
@@ -34,14 +34,17 @@ async function ensureCustomer(config: BillingConfig, work: BillingWork) {
   return customer.id;
 }
 
-const checkoutPolicy = "seven-day-refunds";
+const checkoutPolicy = "usd-card-eligibility-v1";
 
 export function recurringCheckoutTerms() {
   return {
     allowed_payment_method_types: ["card"],
     payment_method_collection: "always",
-    custom_text: { submit: { message: `${recurringBillingTerms} ${refundTerms} Request a refund at ${billingSupportEmail}.` } },
-  } satisfies Pick<Stripe.Checkout.SessionCreateParams, "allowed_payment_method_types" | "payment_method_collection" | "custom_text">;
+    currency: "usd",
+    adaptive_pricing: { enabled: false },
+    custom_text: { submit: { message: `${usdCardEligibility} ${recurringBillingTerms} ${refundTerms} Request a refund at ${billingSupportEmail}.` } },
+  } satisfies Pick<Stripe.Checkout.SessionCreateParams,
+    "allowed_payment_method_types" | "payment_method_collection" | "currency" | "adaptive_pricing" | "custom_text">;
 }
 
 async function createSession(config: BillingConfig, work: BillingWork, customer: string, attempt: CheckoutAttempt, price: string) {

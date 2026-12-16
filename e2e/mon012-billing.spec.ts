@@ -34,6 +34,7 @@ for (const viewport of [devices["Desktop Chrome"], devices["iPhone 13"]]) {
         await page.goto(app);
         await page.getByRole("link", { name: "Pricing", exact: true }).click();
         await expect(page.getByRole("heading", { name: "SaaSScout pricing" })).toBeVisible();
+        await expect(page.getByText(/Cards issued in Brazil are currently not supported for USD subscriptions/)).toBeVisible();
         await expect(page.getByText(/billed monthly by card in USD and renew automatically/)).toBeVisible();
         await expect(page.getByText(/7 calendar days of the relevant initial, renewal, or paid upgrade payment/)).toBeVisible();
         await expect(page.getByRole("link", { name: "Request a refund by email" })).toHaveAttribute("href", /^mailto:/);
@@ -53,6 +54,7 @@ for (const viewport of [devices["Desktop Chrome"], devices["iPhone 13"]]) {
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page).toHaveURL(/\/billing\?plan=starter$/);
         await expect(page.getByRole("heading", { name: "Free plan" })).toBeVisible();
+        await expect(page.getByText(/Cards issued in Brazil are currently not supported for USD subscriptions/)).toBeVisible();
         await expect(page.getByText("No payment method required.", { exact: true }).first()).toBeVisible();
         await expect(page.getByRole("link", { name: "Request a refund by email" })).toHaveAttribute("href", /^mailto:/);
         await expect(page.getByRole("link", { name: "Billing terms" })).toHaveAttribute("href", "/terms#billing");

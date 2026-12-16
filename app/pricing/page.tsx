@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { billingSupportEmail, recurringBillingTerms, refundTerms } from "@/lib/billing/policy";
+import { billingSupportEmail, recurringBillingTerms, refundTerms, usdCardEligibility } from "@/lib/billing/policy";
 import Link from "next/link";
 import { connection } from "next/server";
 import { getPublicBetaStatus } from "@/lib/auth/public-beta";
@@ -48,6 +48,7 @@ export default async function PricingPage() {
         {catalog ? (
           <section aria-labelledby="pricing-comparison" className="mt-10">
             <h2 id="pricing-comparison" className="sr-only">Compare plans</h2>
+            <p className="mb-4 max-w-3xl text-sm leading-relaxed text-slate-300">{usdCardEligibility}</p>
             <PlanComparison catalog={catalog} actions={{
               free: <Link href={freeHref} className="block rounded-xl bg-violet-600 px-4 py-3 text-center text-sm font-semibold hover:bg-violet-500">
                 {beta === "open" ? "Join the Free Beta" : "View Beta access"}

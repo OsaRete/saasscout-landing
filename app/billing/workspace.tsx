@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/app/supabase";
 import { PlanComparison, SharedPlanFeatures } from "@/components/billing/plan-comparison";
 import { BillingFaq } from "@/components/billing/billing-faq";
+import { usdCardEligibility } from "@/lib/billing/policy";
 import { validationMethods } from "@/components/validation/methods";
 import { planNames, type BillingStatus, type BillingView, type CommercialCatalog, type PaidPlan, type Usage } from "@/lib/billing/types";
 
@@ -166,7 +167,10 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
             <p role="status" className="mt-2 text-slate-200">{statusMessage}</p>
             {plan !== "free" && <p className="mt-2 text-sm text-slate-300">Verified access through {date(view.entitlement.periodEnd)}.</p>}
             {view.billingStatus === "payment_failed" && (
-              <p className="mt-2 text-sm text-slate-300">Review your open invoice or update your payment method. Any current paid access continues through its verified date.</p>
+              <p className="mt-2 text-sm text-slate-300">
+                Review your open invoice or update your payment method. If Stripe reports a currency or cross-border restriction,
+                use a Visa or Mastercard issued outside Brazil. Any current paid access continues through its verified date.
+              </p>
             )}
             {(awaitingPayment || view.billingStatus === "pending") && (
               <p className="mt-2 text-sm text-slate-300">Your plan updates here after Stripe confirms payment and SaaSScout verifies the billing period.</p>
@@ -204,6 +208,7 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
           <section id="compare-plans" aria-labelledby="compare-heading" className="mt-10 scroll-mt-20">
             <h2 id="compare-heading" className="text-2xl font-semibold">Build with evidence. Grow with confidence.</h2>
             <SharedPlanFeatures />
+            <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-300">{usdCardEligibility}</p>
             {!view.purchasingEnabled && <p className="mt-3 text-sm text-slate-300">New paid subscriptions are currently unavailable.{view.managementEnabled && view.hasCustomer && " You can still manage your subscription."}</p>}
             {plan === "free" && !view.hasSubscription && view.purchasingEnabled && view.purchaseAvailableAt &&
               <p className="mt-3 text-sm text-slate-300">You can start a new subscription after {date(view.purchaseAvailableAt)}.</p>}

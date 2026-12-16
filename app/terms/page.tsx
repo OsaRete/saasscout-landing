@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { billingSupportEmail, recurringBillingTerms, refundTerms } from "@/lib/billing/policy";
+import { billingSupportEmail, recurringBillingTerms, refundTerms, usdCardEligibility } from "@/lib/billing/policy";
 
 export default function TermsPage() {
   return (
@@ -37,6 +37,7 @@ export default function TermsPage() {
         <section id="billing" className="mt-10 space-y-4 text-gray-400">
           <h2 className="text-2xl font-semibold text-white">Billing, cancellation and refunds</h2>
           <p>{recurringBillingTerms} You can cancel in Billing. Free accounts do not require a payment method.</p>
+          <p>{usdCardEligibility}</p>
           <p>{refundTerms} This includes any applicable statutory right to withdraw, and refunds required for duplicate or unauthorized payments or service failures.</p>
           <p>
             <a href={`mailto:${billingSupportEmail}?subject=SaaSScout%20refund%20request`} className="text-violet-300 underline">Email billing support to request a refund</a>.
