@@ -15,6 +15,8 @@ for (const viewport of [devices["Desktop Chrome"], devices["iPhone 13"]]) {
 
     test("pricing and authenticated Billing use verified Free usage", async ({ page }) => {
       expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBe(backend);
+      await page.route("**/*", (route) => [app, backend].includes(new URL(route.request().url()).origin)
+        ? route.continue() : route.abort());
       const admin = createClient(backend, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
       const email = `mon012-${randomUUID()}@example.test`;
       const password = randomUUID();
@@ -51,7 +53,7 @@ for (const viewport of [devices["Desktop Chrome"], devices["iPhone 13"]]) {
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page).toHaveURL(/\/billing\?plan=starter$/);
         await expect(page.getByRole("heading", { name: "Free plan" })).toBeVisible();
-        await expect(page.getByText("No payment method required.", { exact: true })).toBeVisible();
+        await expect(page.getByText("No payment method required.", { exact: true }).first()).toBeVisible();
         await expect(page.getByRole("link", { name: "Request a refund by email" })).toHaveAttribute("href", /^mailto:/);
         await expect(page.getByRole("link", { name: "Billing terms" })).toHaveAttribute("href", "/terms#billing");
         await expect(page.getByText("3 remaining", { exact: true })).toHaveCount(2);

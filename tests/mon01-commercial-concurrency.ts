@@ -19,7 +19,7 @@ assert.ok(identity.NetworkSettings.Ports["5432/tcp"].some((binding: { HostPort: 
 const psql = ["exec", container, "psql", "-U", "postgres", "-d", "postgres", "-XqAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"];
 const run = promisify(execFile);
 const sql = async (statement: string) => (await run("docker", [...psql, "-c", statement], { timeout: 15_000 })).stdout.trim();
-assert.equal(await sql("SELECT max(version) FROM supabase_migrations.schema_migrations"), billing ? "20261215140235" : "20261214231316");
+assert.equal(await sql("SELECT max(version) FROM supabase_migrations.schema_migrations"), billing ? "20261215160335" : "20261214231316");
 
 const founder = randomUUID();
 const hash = () => createHash("sha256").update(randomUUID()).digest("hex");

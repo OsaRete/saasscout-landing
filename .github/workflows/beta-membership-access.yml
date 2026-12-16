@@ -4,6 +4,14 @@ on:
     paths:
       - '.github/workflows/beta-membership-access.yml'
       - 'app/api/**'
+      - 'app/billing/**'
+      - 'app/pricing/**'
+      - 'components/app-shell.tsx'
+      - 'components/billing/**'
+      - 'lib/billing/**'
+      - 'tests/stripe-billing.test.ts'
+      - 'tests/support/mon0*-*-db.sql'
+      - 'e2e/beta-disposable-commercial.spec.ts'
       - 'app/admin/**'
       - 'app/discover/**'
       - 'app/scan/**'
@@ -75,7 +83,7 @@ jobs:
           tests/weekly-intelligence-quality.test.ts tests/weekly-intelligence-consolidation.test.ts
           tests/weekly-editorial.test.ts tests/weekly-editorial-documents.test.ts
           tests/discovery-weekly-owner-isolation.test.ts
-          tests/validation-release-boundary.test.ts
+          tests/validation-release-boundary.test.ts tests/stripe-billing.test.ts
       - name: Upgrade acceptance with real local Auth and PostgREST
         run: |
           node scripts/beta-membership-disposable.mjs upgrade
@@ -86,6 +94,8 @@ jobs:
           node scripts/beta-membership-disposable.mjs fresh
           docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/beta077-weekly-approval-db.sql
           docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/beta077-final-entitlements-db.sql
+          docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/mon01-commercial-db.sql
+          docker exec -i supabase_db_beta-membership-disposable psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < tests/support/mon012-billing-db.sql
           node --loader ./tests/support/server-only-loader.mjs tests/open-beta-db.ts fresh
           node --loader ./tests/support/server-only-loader.mjs tests/provider-spending-db.ts
       - name: Install Chromium

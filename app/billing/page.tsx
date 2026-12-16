@@ -1,7 +1,7 @@
 import { isPaidPlan } from "@/lib/billing/types";
 import BillingWorkspace from "./workspace";
 
-export const metadata = { title: "Billing | SaaSScout" };
+export const metadata = { title: "Plans & Billing | SaaSScout" };
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const { plan, checkout } = await searchParams;

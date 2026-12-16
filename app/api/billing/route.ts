@@ -9,7 +9,11 @@ export async function GET(request: Request) {
   try {
     const user = await requireUser(request);
     const [view, catalog] = await Promise.all([billingView(user.id, billingConfig()), billingCatalog()]);
-    return json({ ...view, prices: { starter: catalog.starter.monthly_price_minor, pro: catalog.pro.monthly_price_minor } });
+    return json({
+      ...view,
+      catalog,
+      prices: { starter: catalog.starter.monthly_price_minor, pro: catalog.pro.monthly_price_minor },
+    });
   } catch (error) {
     return billingFailure(error);
   }

@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/app/supabase";
-import { billingSupportEmail, recurringBillingTerms, refundTerms } from "@/lib/billing/policy";
+import { PlanComparison, SharedPlanFeatures } from "@/components/billing/plan-comparison";
+import { BillingFaq } from "@/components/billing/billing-faq";
 import { validationMethods } from "@/components/validation/methods";
-import { planNames, type BillingStatus, type BillingView, type PaidPlan, type Usage } from "@/lib/billing/types";
+import { planNames, type BillingStatus, type BillingView, type CommercialCatalog, type PaidPlan, type Usage } from "@/lib/billing/types";
 
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 const date = (value: string) => `${dateFormat.format(new Date(value))} UTC`;
@@ -35,7 +36,7 @@ function UsageCard({ title, usage }: { title: string; usage: Usage }) {
 export default function BillingWorkspace({ selectedPlan, returned, cancelled }: {
   selectedPlan?: PaidPlan; returned: boolean; cancelled: boolean;
 }) {
-  const [view, setView] = useState<BillingView & { prices: Record<PaidPlan, number> }>();
+  const [view, setView] = useState<BillingView & { catalog: CommercialCatalog }>();
   const [auth, setAuth] = useState<"checking" | "signed_out" | "signed_in">("checking");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -118,16 +119,31 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
 
   const plan = view?.entitlement.plan;
   const usagePeriod = plan === "free" ? "UTC calendar month" : "verified billing period";
-  const awaitingPayment = returned && (view?.billingStatus === "free" || view?.billingStatus === "checkout");
+  const canCheckout = plan === "free" && view?.purchasingEnabled && !view.hasSubscription &&
+    !view.purchaseAvailableAt && ["free", "checkout", "expired"].includes(view.billingStatus);
+  const canChangePlan = view?.hasSubscription && view.managementEnabled && !view.nextPlan && view.billingStatus === "active";
+  const awaitingPayment = plan === "free" && returned && (view?.billingStatus === "free" || view?.billingStatus === "checkout");
+  const status = awaitingPayment ? "pending" : view?.billingStatus;
+  const statusMessage = status === "free" && plan !== "free" ? "Verified paid access" : status && statusMessages[status];
+
+  function checkoutAction(option: PaidPlan) {
+    if (!canCheckout || awaitingPayment) return null;
+    return (
+      <button className={`${option === selectedPlan ? primary : secondary} w-full`} disabled={!!busy}
+        onClick={() => void act("checkout", option)}>
+        {view?.billingStatus === "checkout" && option === selectedPlan ? "Continue with" : "Choose"} {planNames[option]}
+      </button>
+    );
+  }
 
   return (
-    <main className="mx-auto max-w-5xl px-5 py-10 text-white sm:px-8">
+    <main className="mx-auto max-w-6xl px-5 py-8 text-white sm:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold sm:text-4xl">Billing</h1>
-          <p className="mt-2 text-sm text-slate-300">Your subscription, research allowances and Validation usage.</p>
+          <h1 className="text-3xl font-bold sm:text-4xl">Plans &amp; Billing</h1>
+          <p className="mt-2 text-sm text-slate-300">Choose the research and validation capacity that matches your ambitions.</p>
         </div>
-        <Link href="/pricing" className={secondary}>Compare plans</Link>
+        {view && <a href="#compare-plans" className={secondary}>Compare plans</a>}
       </header>
       {cancelConfirmed && <p role="status" className="mt-6 text-slate-200">Renewal is cancelled. Any verified paid period continues through its end date.</p>}
       {error && <p role="alert" className="mt-6 rounded-xl border border-amber-400/30 p-4 text-amber-100">{error}</p>}
@@ -144,10 +160,10 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
       {auth === "signed_in" && !view && !error && <p role="status" className="mt-8">Loading subscription and usage…</p>}
       {auth === "signed_in" && view && plan && (
         <>
-          <section className="mt-8 rounded-2xl border border-white/10 bg-[#0B1020] p-6">
+          <section className="mt-8 rounded-2xl border border-white/10 bg-[#0B1020] p-5 sm:p-6">
             <h2 className="text-2xl font-semibold">{planNames[plan]} plan</h2>
-            <p className="mt-2 text-sm text-slate-300">{plan === "free" ? "No payment method required." : monthlyPrice(view.prices[plan])}</p>
-            <p role="status" className="mt-2 text-slate-200">{awaitingPayment ? statusMessages.pending : statusMessages[view.billingStatus]}</p>
+            <p className="mt-2 text-sm text-slate-300">{plan === "free" ? "No payment method required." : monthlyPrice(view.catalog[plan].monthly_price_minor)}</p>
+            <p role="status" className="mt-2 text-slate-200">{statusMessage}</p>
             {plan !== "free" && <p className="mt-2 text-sm text-slate-300">Verified access through {date(view.entitlement.periodEnd)}.</p>}
             {view.billingStatus === "payment_failed" && (
               <p className="mt-2 text-sm text-slate-300">Review your open invoice or update your payment method. Any current paid access continues through its verified date.</p>
@@ -168,49 +184,11 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
               {(awaitingPayment || view.billingStatus === "pending" || error) && (
                 <button className={secondary} onClick={() => { setError(""); setRefresh((current) => current + 1); }}>Refresh status</button>
               )}
-            </div>
-          </section>
-
-          <section aria-labelledby="plan-changes" className="mt-6 rounded-2xl border border-white/10 bg-[#0B1020] p-6">
-            <h2 id="plan-changes" className="text-xl font-semibold">Plan changes</h2>
-            {plan === "free" && !view.hasSubscription && view.purchasingEnabled && !view.purchaseAvailableAt && (
-              <>
-                <p className="mt-2 text-sm text-slate-300">Stripe will show the recurring amount and collect your card before you subscribe.</p>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  {(["starter", "pro"] as const).map((option) => (
-                    <button key={option} className={option === selectedPlan ? primary : secondary} disabled={!!busy} onClick={() => void act("checkout", option)}>
-                      {view.billingStatus === "checkout" && option === selectedPlan ? "Continue with" : "Choose"} {planNames[option]} · {monthlyPrice(view.prices[option])}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {view.purchasingEnabled && plan === "free" && !view.hasSubscription && view.purchaseAvailableAt &&
-              <p className="mt-2 text-sm text-slate-300">You can start a new subscription after {date(view.purchaseAvailableAt)}.</p>}
-            {!view.purchasingEnabled && plan === "free" && <p className="mt-2 text-sm text-slate-300">New paid subscriptions are currently unavailable.</p>}
-            {view.hasSubscription && view.managementEnabled && (
-              <div className="mt-4 flex flex-wrap gap-3">
-                {plan === "starter" && !view.nextPlan && view.purchasingEnabled && view.billingStatus === "active" &&
-                  <button className={primary} disabled={!!busy} onClick={() => {
-                    if (window.confirm(`Upgrade to Pro at ${monthlyPrice(view.prices.pro)}? Stripe will charge the prorated difference for this period, then renew monthly unless cancelled. Your renewal date stays the same.`)) void act("upgrade");
-                  }}>Upgrade to Pro</button>}
-                {plan === "pro" && !view.nextPlan && view.billingStatus === "active" &&
-                  <button className={secondary} disabled={!!busy} onClick={() => void act("downgrade")}>Schedule Starter at renewal</button>}
-                {view.nextPlan === "free"
+              {view.hasSubscription && view.managementEnabled && (
+                view.nextPlan === "free"
                   ? <button className={secondary} disabled={!!busy} onClick={() => void act("resume")}>Resume renewal</button>
-                  : !cancelConfirmed && <button className={secondary} disabled={!!busy} onClick={requestCancellation}>Cancel at period end</button>}
-              </div>
-            )}
-            {busy && <p role="status" className="mt-3 text-sm text-slate-300">Updating billing…</p>}
-          </section>
-
-          <section aria-labelledby="billing-policy" className="mt-6 rounded-2xl border border-white/10 bg-[#0B1020] p-6">
-            <h2 id="billing-policy" className="text-xl font-semibold">Cancellation and refunds</h2>
-            <p className="mt-2 text-sm text-slate-300">{recurringBillingTerms}</p>
-            <p className="mt-2 text-sm text-slate-300">{refundTerms}</p>
-            <div className="mt-3 flex flex-wrap gap-4 text-sm">
-              <a href={`mailto:${billingSupportEmail}?subject=SaaSScout%20refund%20request`} className="text-violet-200 underline">Request a refund by email</a>
-              <Link href="/terms#billing" className="text-violet-200 underline">Billing terms</Link>
+                  : !cancelConfirmed && <button className={secondary} disabled={!!busy} onClick={requestCancellation}>Cancel at period end</button>
+              )}
             </div>
           </section>
 
@@ -221,6 +199,30 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
               <UsageCard title="Discovery" usage={view.entitlement.discovery} />
               <UsageCard title="Scan" usage={view.entitlement.scan} />
             </div>
+          </section>
+
+          <section id="compare-plans" aria-labelledby="compare-heading" className="mt-10 scroll-mt-20">
+            <h2 id="compare-heading" className="text-2xl font-semibold">Build with evidence. Grow with confidence.</h2>
+            <SharedPlanFeatures />
+            {!view.purchasingEnabled && <p className="mt-3 text-sm text-slate-300">New paid subscriptions are currently unavailable.{view.managementEnabled && view.hasCustomer && " You can still manage your subscription."}</p>}
+            {plan === "free" && !view.hasSubscription && view.purchasingEnabled && view.purchaseAvailableAt &&
+              <p className="mt-3 text-sm text-slate-300">You can start a new subscription after {date(view.purchaseAvailableAt)}.</p>}
+            {canCheckout && !awaitingPayment &&
+              <p className="mt-3 text-sm text-slate-300">Stripe shows the recurring amount and collects your card when you subscribe.</p>}
+            <div className="mt-4">
+              <PlanComparison catalog={view.catalog} currentPlan={plan} selectedPlan={selectedPlan} actions={{
+                free: null,
+                starter: canChangePlan && plan === "pro"
+                  ? <button className={`${secondary} w-full`} disabled={!!busy} onClick={() => void act("downgrade")}>Schedule Starter at renewal</button>
+                  : checkoutAction("starter"),
+                pro: canChangePlan && plan === "starter" && view.purchasingEnabled
+                  ? <button className={`${primary} w-full`} disabled={!!busy} onClick={() => {
+                    if (window.confirm(`Upgrade to Pro at ${monthlyPrice(view.catalog.pro.monthly_price_minor)}? Stripe will charge the prorated difference for this period, then renew monthly unless cancelled. Your renewal date stays the same.`)) void act("upgrade");
+                  }}>Upgrade to Pro</button>
+                  : checkoutAction("pro"),
+              }} />
+            </div>
+            {busy && <p role="status" className="mt-3 text-sm text-slate-300">Updating billing…</p>}
           </section>
 
           <section aria-labelledby="validation-usage" className="mt-8">
@@ -245,6 +247,7 @@ export default function BillingWorkspace({ selectedPlan, returned, cancelled }: 
       {auth === "signed_in" && cancellationOnly && !cancelConfirmed && (
         <button className={`${secondary} mt-4`} disabled={!!busy} onClick={requestCancellation}>Cancel at period end</button>
       )}
+      {auth !== "checking" && <div className="mt-10"><BillingFaq /></div>}
     </main>
   );
 }

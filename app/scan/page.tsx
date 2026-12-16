@@ -373,7 +373,7 @@ function ScanPageContent() {
             <p className="mt-4 text-sm text-slate-300">
               Scan allowance reached. {capabilities.entitlement.plan === "pro"
                 ? "Your allowance renews with your paid period."
-                : <Link href="/billing" className="text-violet-200 underline">View paid plans and allowances</Link>}
+                : <Link href="/billing" className="text-violet-200 underline">Compare plan allowances</Link>}
             </p>
           )}
 
