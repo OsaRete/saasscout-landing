@@ -91,7 +91,7 @@ function fixture(t: TestContext, mode: "empty" | "missing" | "grounded" | "inval
 
   return {
     run: () => withProviderBudget({ userId, workflow: "discovery", requestId: "request-fixture" },
-      () => discoverOpportunitiesWorkflow(userId), { rpc: async (name, args) => ({
+      () => discoverOpportunitiesWorkflow(userId, "free"), { rpc: async (name, args) => ({
         data: name !== "application_reserve_provider" || args.p_provider !== "serpapi" || searchCalls < searchAllowance,
         error: null,
       }) }),

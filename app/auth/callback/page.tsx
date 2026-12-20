@@ -5,11 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/app/supabase";
 import UpdatePasswordForm from "@/components/update-password-form";
-import { AUTH_UNAVAILABLE, authServiceUnavailable } from "@/lib/auth/browser-auth";
+import { AUTH_UNAVAILABLE, authServiceUnavailable, billingContinuation, consumeBillingPlan } from "@/lib/auth/browser-auth";
 
 type CallbackResult =
   | { kind: "recovery"; userId: string }
-  | { kind: "signed_in" | "invalid" | "unavailable" };
+  | { kind: "signed_in"; userId: string }
+  | { kind: "invalid" | "unavailable" };
 
 async function completeCallback(): Promise<CallbackResult> {
   const url = new URL(window.location.href);
@@ -31,7 +32,7 @@ async function completeCallback(): Promise<CallbackResult> {
     if (data.session.access_token === recoveredToken) {
       return { kind: "recovery", userId: data.session.user.id };
     }
-    return { kind: "signed_in" };
+    return { kind: "signed_in", userId: data.session.user.id };
   } catch {
     return { kind: "unavailable" };
   } finally {
@@ -49,7 +50,7 @@ export default function AuthCallbackPage() {
     exchange.current ??= completeCallback();
     void exchange.current.then((outcome) => {
       if (cancelled) return;
-      if (outcome.kind === "signed_in") router.replace("/dashboard");
+      if (outcome.kind === "signed_in") router.replace(billingContinuation(consumeBillingPlan(outcome.userId)));
       else setResult(outcome);
     });
     return () => { cancelled = true; };

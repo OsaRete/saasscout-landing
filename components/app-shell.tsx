@@ -26,6 +26,7 @@ const navItems = [
   { href: "/weekly", label: "Weekly Intelligence", icon: "pulse", separated: true },
   { href: "/validation", label: "Validation Hub", icon: "validation", separated: false },
   { href: "/contact-a-professional", label: "Contact a Professional", icon: "contact", separated: false },
+  { href: "/billing", label: "Plans & Billing", icon: "billing", separated: false },
 ] as const;
 
 function NavIcon({ name }: { name: (typeof navItems)[number]["icon"] }) {
@@ -37,6 +38,7 @@ function NavIcon({ name }: { name: (typeof navItems)[number]["icon"] }) {
     signal: <><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></>,
     bookmark: <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-4-6 4V4Z"/>,
     pulse: <><path d="M3 12h4l2.2-6 4.2 12 2.1-6H21"/><path d="M4 4h16v16H4z" opacity=".25"/></>,
+    billing: <><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></>,
     contact: <><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></>,
     validation: <><path d="M9 3h6l1 2h3v16H5V5h3l1-2Z"/><path d="m8.5 13 2.2 2.2 4.8-5.2"/></>,
   };
@@ -129,7 +131,7 @@ export default function AppShell({ children, active }: { children: ReactNode; ac
   }
 
   function renderNavigation(expanded: boolean) {
-    return <nav aria-label="Product navigation" className="mt-6 space-y-1.5">
+    return <nav aria-label="Product navigation" className="mt-6 min-h-0 space-y-1.5 overflow-y-auto">
       {navItems.map((item) => {
         const routeActive = isActiveRoute(pathname, item.href);
         return <div key={item.href}>
@@ -160,7 +162,7 @@ export default function AppShell({ children, active }: { children: ReactNode; ac
         </Link>
       </div>
       {renderNavigation(desktopExpanded)}
-      <div ref={modeControlRef} className="relative mt-auto">
+      <div ref={modeControlRef} className="relative mt-auto shrink-0">
         {modeMenuOpen && <div role="menu" aria-label="Sidebar behavior" className="absolute bottom-[calc(100%+8px)] left-0 w-56 rounded-xl border border-white/10 bg-[#0c1020] p-2 shadow-2xl shadow-black/50">
           <p className="px-2 pb-2 pt-1 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Sidebar behavior</p>
           {sidebarModes.map((mode) => <button
@@ -188,7 +190,7 @@ export default function AppShell({ children, active }: { children: ReactNode; ac
       <Link href="/dashboard"><Image src="/brand/logo-main.png" alt="SaaSScout" width={145} height={40} className="h-8 w-auto" /></Link>
       <button type="button" onClick={() => setMobileOpen(true)} aria-label="Open product navigation" aria-expanded={mobileOpen} className="rounded-xl border border-white/10 p-2.5 text-slate-200"><svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" stroke="currentColor"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </header>
-    {mobileOpen && <div className="fixed inset-0 z-50 lg:hidden"><button className="absolute inset-0 bg-black/70" aria-label="Close product navigation" onClick={() => setMobileOpen(false)} /><aside className="absolute inset-y-0 left-0 w-[min(86vw,320px)] border-r border-white/10 bg-[#080b15] p-5"><div className="flex items-center justify-between"><Image src="/brand/logo-main.png" alt="SaaSScout" width={150} height={42} className="h-9 w-auto"/><button aria-label="Close product navigation" onClick={() => setMobileOpen(false)} className="rounded-lg p-2 text-slate-300">✕</button></div>{renderNavigation(true)}</aside></div>}
+    {mobileOpen && <div className="fixed inset-0 z-50 lg:hidden"><button className="absolute inset-0 bg-black/70" aria-label="Close product navigation" onClick={() => setMobileOpen(false)} /><aside className="absolute inset-y-0 left-0 flex w-[min(86vw,320px)] flex-col border-r border-white/10 bg-[#080b15] p-5"><div className="flex shrink-0 items-center justify-between"><Image src="/brand/logo-main.png" alt="SaaSScout" width={150} height={42} className="h-9 w-auto"/><button aria-label="Close product navigation" onClick={() => setMobileOpen(false)} className="rounded-lg p-2 text-slate-300">✕</button></div>{renderNavigation(true)}</aside></div>}
     <div data-sidebar-layout={sidebarMode === "expanded" ? "expanded" : "compact"} className={`min-w-0 transition-[margin] duration-200 ${sidebarMode === "expanded" ? "lg:ml-64" : "lg:ml-[76px]"}`}><div className="min-h-screen bg-[radial-gradient(circle_at_80%_0%,rgba(76,92,220,.09),transparent_28%)]">{children}</div></div>
   </div>;
 }

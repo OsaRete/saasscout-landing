@@ -57,7 +57,7 @@ export default function BetaWorkspaceAccess({ children, validationAvailable }: {
         approvedUserId = result === "allowed" ? userId : undefined;
         setApprovedPath(result === "allowed" ? pathname : null);
         setAdmission(result);
-        if (result === "signed_out") router.replace("/login");
+        if (result === "signed_out" && pathname !== "/billing") router.replace("/login");
       }
     }
     void check();
@@ -75,7 +75,8 @@ export default function BetaWorkspaceAccess({ children, validationAvailable }: {
   }, [protectedPath, pathname, retry, router]);
 
   const visibleAdmission = admission === "allowed" && approvedPath !== pathname ? "checking" : admission;
-  if (!protectedPath || visibleAdmission === "allowed") return children;
+  if (!protectedPath || visibleAdmission === "allowed" ||
+      (pathname === "/billing" && ["signed_out", "denied", "closed"].includes(visibleAdmission))) return children;
   return <main className="mx-auto max-w-xl px-6 py-20 text-white" aria-live="polite">
     <h1 className="text-2xl font-semibold">{visibleAdmission === "checking" ? "Checking access…" : "SaaSScout Free Beta"}</h1>
     {visibleAdmission === "closed" && <p className="mt-4 text-slate-300">Public Beta is currently closed. Workspace access requires a verified account with active Beta access.</p>}

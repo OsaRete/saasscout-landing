@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "../supabase";
+import { loadCommercialCapabilities, type CommercialCapabilities } from "@/lib/auth/commercial-entitlements";
 import {
   SCAN_MANUAL_FILE_FIELD,
   classifyScanManualFile,
@@ -31,25 +32,6 @@ type LoadingStep =
 
 
 
-
-type UserProfile = {
-  id: string;
-  user_id: string;
-  plan: string;
-  scan_limit: number;
-  scans_used: number;
-  external_sources_limit: number;
-  weekly_intelligence_enabled: boolean;
-  pdf_export_enabled: boolean;
-};
-
-type UserCapabilities = {
-  role: "internal_tester" | null;
-  isInternalTester: boolean;
-  unlimitedScans: boolean;
-  isOwnerAdministrator?: boolean;
-  scansThisMonth?: number;
-};
 
 type LinkedScanContext = {
   id: string;
@@ -98,8 +80,7 @@ function ScanPageContent() {
 
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [capabilities, setCapabilities] = useState<UserCapabilities | null>(null);
+  const [capabilities, setCapabilities] = useState<CommercialCapabilities | null>(null);
 
   const [marketEdit, setMarketEdit] = useState<ScanFieldEdit>();
   const [audienceEdit, setAudienceEdit] = useState<ScanFieldEdit>();
@@ -136,34 +117,7 @@ function ScanPageContent() {
         data: { session },
       } = await supabase.auth.getSession();
 
-      if (session?.access_token) {
-        try {
-          const capabilityResponse = await fetch("/api/user/capabilities", {
-            headers: { Authorization: `Bearer ${session.access_token}` },
-          });
-          if (capabilityResponse.ok) {
-            const capabilityBody = await capabilityResponse.json();
-            setCapabilities(capabilityBody.capabilities ?? null);
-          }
-        } catch {
-          // Capability labels are descriptive only. The database remains authoritative,
-          // and a failed display lookup must leave the ordinary quota experience usable.
-          setCapabilities(null);
-        }
-      }
-      const { data: profileData, error: profileError } = await supabase
-  .from("user_profiles")
-  .select("*")
-  .eq("user_id", user.id)
-  .maybeSingle();
-
-if (profileError) {
-  console.error("Profile error:", profileError);
-}
-
-if (profileData) {
-  setUserProfile(profileData);
-}
+      if (session?.access_token) setCapabilities(await loadCommercialCapabilities(session.access_token));
       setLoadingAuth(false);
     }
 
@@ -337,7 +291,8 @@ if (profileData) {
       const cleanRegion = region.trim();
 
       setLoadingStep("generating");
-      const result = await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion });
+      const result = await runServerScanWorkflow({ accessToken, cleanMarket, cleanAudience, cleanRegion })
+        .finally(async () => setCapabilities(await loadCommercialCapabilities(accessToken)));
       if (result.state === "processing") {
         setProcessingScanId(result.scanId);
         setLoading(false);
@@ -407,14 +362,20 @@ if (profileData) {
               </div>
             ) : (
               <div className="w-fit rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold uppercase tracking-widest text-gray-300">
-                {userProfile
-  ? `${userProfile.plan.toUpperCase()} · ${
-      userProfile.plan === "free" ? Math.max(0, Math.min(3, userProfile.scan_limit) - (capabilities?.scansThisMonth ?? 0)) : Math.max(0, Math.min(userProfile.scan_limit - userProfile.scans_used, 3 - (capabilities?.scansThisMonth ?? 0)))
-    } scans left this UTC month`
-  : "Loading plan..."}
+                {capabilities
+                  ? `${capabilities.entitlement.plan.toUpperCase()} · ${capabilities.entitlement.scan.remaining} scans left ${capabilities.entitlement.plan === "free" ? "this UTC month" : "this billing period"}`
+                  : "Plan usage unavailable"}
               </div>
             )}
           </div>
+
+          {capabilities?.entitlement.scan.remaining === 0 && (
+            <p className="mt-4 text-sm text-slate-300">
+              Scan allowance reached. {capabilities.entitlement.plan === "pro"
+                ? "Your allowance renews with your paid period."
+                : <Link href="/billing" className="text-violet-200 underline">Compare plan allowances</Link>}
+            </p>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-10 grid gap-6">
             {researchContext && (

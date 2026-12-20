@@ -534,7 +534,7 @@ function logDiscoverDeduplicationDiagnostics({
   console.info("Discover deduplication diagnostics:", payload);
 }
 
-export async function discoverOpportunitiesWorkflow(userId: string) {
+export async function discoverOpportunitiesWorkflow(userId: string, plan: string) {
   const workflowStartedAt = Date.now();
   let discoveryId: string | null = null;
   let replacementAttempts = 0;
@@ -649,7 +649,7 @@ export async function discoverOpportunitiesWorkflow(userId: string) {
     .insert([
       {
         user_id: userId,
-        plan: profile.plan || "free",
+        plan,
         sources_limit: sourcesLimit,
         total_sources_analyzed: externalSourceCount,
         summary: analysis.summary,
@@ -671,7 +671,7 @@ export async function discoverOpportunitiesWorkflow(userId: string) {
       createdAt: discoveryData.created_at || discoveryExecutionStartedAt,
       completedAt: discoveryData.created_at || discoveryExecutionStartedAt,
       userId,
-      plan: profile.plan || "free",
+      plan,
       sourcesLimit,
       externalSources,
       moatSources,

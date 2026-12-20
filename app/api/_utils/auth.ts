@@ -10,7 +10,7 @@ export class AuthError extends Error {
   }
 }
 
-export async function requireUser(req: Request) {
+async function authenticatedIdentity(req: Request) {
   const authHeader = req.headers.get("authorization");
 
   if (!authHeader?.startsWith("Bearer ")) {
@@ -38,6 +38,17 @@ export async function requireUser(req: Request) {
     throw new AuthError();
   }
 
+  return { user, supabase };
+}
+
+export async function requireVerifiedIdentity(req: Request) {
+  const { user } = await authenticatedIdentity(req);
+  if (!user.email_confirmed_at) throw new AuthError("Verify your email to manage renewal.", 403);
+  return user;
+}
+
+export async function requireUser(req: Request) {
+  const { user, supabase } = await authenticatedIdentity(req);
   // The JWT establishes identity, never Beta authority. Recheck the persisted
   // membership on every protected request, including OAuth and existing sessions.
   let admission;

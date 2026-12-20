@@ -2,7 +2,7 @@ export const LIMITS = { label: 200, text: 4_000, jsonBytes: 32_000, list: 50, in
 
 export type ValidationErrorCode = "unauthenticated" | "not_found" | "validation_owned_lookup_failed" | "invalid_request" | "invalid_hypothesis" | "invalid_experiment_design" | "invalid_lifecycle_transition" | "invalid_evidence_origin" | "invalid_evidence_classification" | "version_conflict" | "idempotency_conflict" | "experiment_allowance_reached" | "participant_scope_mismatch" | "constraint_conflict" | "rate_limited";
 
-export const experimentAllowanceMessage = "You’ve used both free experiments for this method. Additional experiments will be available in upcoming paid plans.";
+export const experimentAllowanceMessage = "You’ve reached your account’s experiment allowance for this method.";
 
 export class ValidationServerError extends Error {
   submissionRejected = false;
