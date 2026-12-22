@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
 import AppShell from "../../components/app-shell";
+import { WeeklyInbox } from "@/app/admin/weekly/inbox";
 import type { PublishedEdition, WeeklyReaderResponse } from "@/lib/weekly-editorial/contract";
 import {
   Badge,
@@ -157,6 +158,7 @@ export default function DashboardPage() {
 
   return (
     <AppShell active="/dashboard">
+      <WeeklyInbox />
       <PageHeader
         eyebrow="SaaSScout control center"
         title="SaaSScout Intelligence Control Center"

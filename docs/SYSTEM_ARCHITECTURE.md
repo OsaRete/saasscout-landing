@@ -514,12 +514,19 @@ Future observability vendors, dashboards, alerting, queues, request-correlation 
 Weekly Intelligence uses a system-owned editorial edition keyed by the
 America/Bahia Monday date. The publication projection requires persisted
 Beta admission and the Weekly reader entitlement. It exposes only the
-immutable published content. A scheduler-authenticated workflow prepares
-and publishes through fenced, narrowly scoped operations. Its spending
-counts against the shared provider ledger and the Weekly sublimits.
+immutable published artifacts and coarse research status. Under the
+[Weekly reliability correction](./WI_INC_01_3_LOCAL_ACCEPTANCE.md), a
+scheduler-authenticated workflow also needs a period-specific deployment
+and plan grant. The shared ledger enforces global and Weekly sublimits
+and protects other authorized cycles. Private execution steps separate
+incomplete work, completed coverage and reviewable editorial content.
+Only an explicitly authorized policy can release a factual notice.
+Opportunity and monitoring drafts require exact owner approval. A
+same-week supplement preserves the original notice and edition UUID.
 
-Approved public-source excerpts and earlier published editorial editions
-provide the evidence boundary. Private founder retrieval, owner-scoped
+Approved public-source excerpts provide the evidence boundary. Earlier
+system drafts may exclude reused evidence. Only comparable published
+editions inform evolution. Private founder retrieval, owner-scoped
 Weekly history, Validation and advanced Knowledge Evolution remain outside
 editorial generation. The former runtime owner-period claim is revoked.
 See the [implementation and operations contract](./BETA05_WEEKLY_INTELLIGENCE.md).
