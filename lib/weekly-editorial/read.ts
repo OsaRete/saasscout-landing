@@ -2,7 +2,7 @@ import "server-only";
 
 import { authenticatedDataClient } from "../../app/api/_utils/auth.ts";
 import { createSupabaseAdminClient } from "../supabase/server-admin.ts";
-import { parseWeeklyOpportunityRef, WEEKLY_ARCHIVE_PAGE_SIZE, type WeeklyArchiveEntry, type WeeklyArchivePage, type EditorialContent, type PublishedEdition } from "./contract.ts";
+import { parseWeeklyOpportunityRef, WEEKLY_ARCHIVE_PAGE_SIZE, type WeeklyStatus, type WeeklyArchiveEntry, type WeeklyArchivePage, type EditorialContent, type PublishedEdition } from "./contract.ts";
 
 function readerClient(request: Request) {
   return authenticatedDataClient(request.headers.get("authorization")!.slice("Bearer ".length).trim());
@@ -12,6 +12,12 @@ export async function readWeeklyEditions(request: Request, editionId: string | n
   const { data, error } = await readerClient(request).rpc("weekly_editorial_read", { p_edition: editionId });
   if (error) throw error;
   return data ?? [];
+}
+
+export async function readWeeklyStatus(request: Request, editionId: string | null): Promise<WeeklyStatus | null> {
+  const { data, error } = await readerClient(request).rpc("weekly_reader_status", { p_edition: editionId });
+  if (error) throw error;
+  return data;
 }
 
 export async function readWeeklyArchive(request: Request, before: string | null): Promise<WeeklyArchivePage> {

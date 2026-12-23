@@ -162,11 +162,13 @@ test("Weekly cron requires a separate exact opt-in before claiming a system edit
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
   }
   process.env.CRON_SECRET = "synthetic-cron-secret";
-  const prepare = t.mock.fn(async () => "ready");
+  const prepare = t.mock.fn(async () => "coverage");
+  const events: unknown[][] = [];
+  const weeklyPhase = async (...args: unknown[]) => { events.push(args.slice(3)); };
   const configure = t.mock.fn(() => ({}));
   const { GET } = validationTestModule("app/api/cron/route.ts", (specifier) => {
     if (specifier === "@/lib/supabase/server-admin") return { createSupabaseAdminClient: configure };
-    if (specifier === "@/lib/weekly-editorial/generation") return { prepareWeeklyEdition: prepare };
+    if (specifier === "@/lib/weekly-editorial/generation") return { prepareWeeklyEdition: prepare, weeklyPhase };
     if (specifier === "@/lib/weekly-editorial/period") return { weeklyCalendar: () => ({ canPrepare: true, publicationDue: false, period: "2026-11-30" }) };
     return undefined;
   }) as { GET(request: Request): Promise<Response> };
@@ -179,13 +181,18 @@ test("Weekly cron requires a separate exact opt-in before claiming a system edit
     else process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = value;
     assert.equal((await (await invoke()).json()).code, "weekly_schedule_disabled_or_outside_window");
   }
-  assert.equal(configure.mock.callCount(), 0);
+  assert.equal(configure.mock.callCount(), 3);
+  assert.deepEqual(events, Array(3).fill([
+    ["prepare", true], ["prepare", false, "disabled_or_outside_window", "disabled_or_not_due"],
+  ]).flat());
   assert.equal(prepare.mock.callCount(), 0);
   process.env.WEEKLY_SCHEDULED_GENERATION_ENABLED = "true";
   assert.equal((await invoke("prepare&founderId=forged")).status, 400);
   assert.equal(prepare.mock.callCount(), 0);
-  assert.equal((await (await invoke()).json()).preparation, "ready");
-  assert.equal(configure.mock.callCount(), 1);
+  assert.equal(configure.mock.callCount(), 3, "Rejected parameters cannot start a phase");
+  assert.equal((await (await invoke()).json()).preparation, "coverage");
+  assert.equal(configure.mock.callCount(), 4);
+  assert.deepEqual(events.slice(6), [["prepare", true], ["prepare", false, "coverage", "disabled_or_not_due"]]);
   assert.equal(prepare.mock.callCount(), 1);
 });
 

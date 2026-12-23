@@ -33,7 +33,7 @@ export function fixtureEdition(
 ) {
   const sources = excerpts.map((text, index) => {
     const source = normalizeEditorialSource({
-      url: urls[index],
+      url: urls[index], publishedAt: "2026-11-25",
       title: "Fixture source " + (index + 1), provider: "serpapi", sourceType: "google_search", snippet: text,
     }, beat, hosts, claim, "2026-11-27T07:00:00Z");
     assert.ok(source);

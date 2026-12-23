@@ -52,6 +52,7 @@ export async function collectEditorialDocuments(
   window: { research_start: string; research_end: string },
   relevant: (source: Pick<EditorialSource, "beat" | "title" | "excerpt">) => boolean,
   retrieve = retrieveEditorialDocument,
+  onExclude?: (reason: "outside_window") => void,
 ): Promise<EditorialSource[]> {
   const settled = await Promise.allSettled(plan.map(async ({ beat, pageUrl, pdfUrl }) => {
     const landing = await retrieve(pageUrl, "text/html");
@@ -65,7 +66,10 @@ export async function collectEditorialDocuments(
     const earliest = published - (dateOnly ? 14 * hour : 0);
     const latest = published + (dateOnly ? 36 * hour - 1 : 0);
     if (!(earliest >= Date.parse(window.research_start) && latest < Date.parse(window.research_end) &&
-        latest <= Date.parse(collectedAt))) return [];
+        latest <= Date.parse(collectedAt))) {
+      onExclude?.("outside_window");
+      return [];
+    }
     if (pdfUrl && !report.links.some((link) => {
       try { return new URL(link, landing.url).href === pdfUrl.href; } catch { return false; }
     })) throw new Error("The official report page does not link to the approved PDF.");
@@ -80,7 +84,7 @@ export async function collectEditorialDocuments(
       const observedReconciliation = beat === "disbursement-controls" &&
         financialReconciliation.test(excerpt) && reconciliationFinding.test(excerpt);
       const hasLimit = limiting.test(excerpt);
-      if (!observedReconciliation && !hasLimit && !relevant({ beat, title: report.title, excerpt })) return [];
+      if (!observedReconciliation && !relevant({ beat, title: report.title, excerpt })) return [];
       const observed = observedReconciliation || finding.test(excerpt) || publicSourceRole(report.title, excerpt) === "problem";
       return [{ ...candidate, evidenceRole: observed ? "problem" as const : "context" as const,
         rank: (observed ? 2 : 0) + (hasLimit ? 1 : 0), hasLimit }];

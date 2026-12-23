@@ -1,5 +1,5 @@
 import { parseUniqueJson } from "../parse-unique-json.ts";
-import { EDITORIAL_LIMITS, WEEKLY_BEATS, type Citation, type EditorialContent, type EditorialOpportunity, type EditorialObservation, type EditorialSource, type PublishedEdition, type WeeklyBeat } from "./contract.ts";
+import { weeklyPublisher, EDITORIAL_LIMITS, WEEKLY_BEATS, type Citation, type EditorialContent, type EditorialOpportunity, type EditorialObservation, type EditorialSource, type PublishedEdition, type WeeklyBeat } from "./contract.ts";
 
 export class WeeklyQualityError extends Error {
   constructor() { super("Weekly editorial response failed validation."); }
@@ -28,7 +28,7 @@ function interpretation(input: unknown, limit = 400) {
   const value = text(input, limit);
   // A structural brake on common false precision. Quoted source text is kept
   // intact and attributed. Assessment of semantic support still requires review.
-  if (/(?:[%$€£]|\b(?:TAM|CAGR|ARR|MRR|market size|validated demand|guaranteed profit)\b|\d[\d,.]*\s*(?:million|billion|trillion|customers|users)\b)/i.test(value)) fail();
+  if (/(?:[%$€£]|\b(?:TAM|CAGR|ARR|MRR|market (?:size|growth|decline|is growing|is declining)|validated demand|guaranteed profit)\b|\d[\d,.]*\s*(?:million|billion|trillion|customers|users)\b)/i.test(value)) fail();
   return value;
 }
 
@@ -66,7 +66,7 @@ export function validateEditorialOutput(raw: string, sources: EditorialSource[])
         observations.length !== cohort.length ||
         observations.some(({ sourceId }) => byId.get(sourceId)?.beat !== key)) fail();
     const supportingOrigins = new Set(observations.filter(({ stance }) => stance === "supporting")
-      .map(({ sourceId }) => byId.get(sourceId)?.origin));
+      .map(({ sourceId }) => weeklyPublisher(byId.get(sourceId)!.origin)));
     if (supportingOrigins.size < 2) fail();
     const hypotheses = list(data.hypotheses, 3, (value) => interpretation(value));
     const commercialAssumptions = list(data.commercialAssumptions, 3, (value) => interpretation(value));
@@ -116,8 +116,8 @@ export function buildEditorialContent(input: {
     version: 1, researchKey, sources, ...report, evolution,
     limitations: [
       sources.some(({ kind }) => kind === "document_excerpt")
-        ? "These are bounded excerpts from the listed official documents. Findings are limited to their reported audits. Multiple excerpts from one document represent one origin."
-        : "These are bounded search excerpts from the listed origins. Distinct domains do not establish independent corroboration. Publication dates may be unknown.",
+        ? "Coverage includes bounded official document excerpts and may include indexed excerpts. Findings are limited to their reported audits. Multiple excerpts from one document represent one origin."
+        : "These are bounded search excerpts from the listed origins. Distinct domains do not establish independent corroboration. Indexed dates are publisher or index labels, not verified publication instants.",
       "Editorial interpretations and commercial hypotheses require independent review. Indexed coverage cannot establish market growth, decline, or validated demand.",
       ...(report.opportunities.length ? [] : ["The collected evidence did not support an opportunity under this edition's editorial criteria."]),
       ...(evolution.length ? [] : ["There is insufficient comparable evidence to identify a market change."]),

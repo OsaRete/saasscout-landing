@@ -96,25 +96,46 @@ $$;
 
 INSERT INTO public.application_spending_policy
   (singleton,enabled,total_requests,openrouter_requests,serpapi_requests,search_requests,user_ai_requests,
-   user_search_requests,max_concurrent,weekly_max_executions,weekly_openrouter_requests)
-VALUES (true,true,6,4,2,2,4,2,2,1,2)
-ON CONFLICT (singleton) DO UPDATE SET enabled=true,total_requests=6,openrouter_requests=4,serpapi_requests=2,
-  search_requests=2,user_ai_requests=4,user_search_requests=2,max_concurrent=2,weekly_max_executions=1,weekly_openrouter_requests=2;
-INSERT INTO public.weekly_editorial_editions (id,period,state,attempt,lease_until)
-VALUES ('f7200000-0000-4000-8000-000000000004',date_trunc('week',now() AT TIME ZONE 'America/Bahia')::date,'processing',1,now()+interval '5 minutes');
+   user_search_requests,max_concurrent,weekly_max_executions,weekly_openrouter_requests,weekly_serpapi_requests)
+VALUES (true,true,8,4,4,4,4,2,2,1,2,2)
+ON CONFLICT (singleton) DO UPDATE SET enabled=true,total_requests=8,openrouter_requests=4,serpapi_requests=4,
+  search_requests=4,user_ai_requests=4,user_search_requests=2,max_concurrent=2,weekly_max_executions=1,weekly_openrouter_requests=2,weekly_serpapi_requests=2;
 
-SET LOCAL ROLE service_role;
+-- Synthetic Monday inside this accounting month. ROLLBACK restores the real clock.
+CREATE OR REPLACE FUNCTION weekly_private.instant() RETURNS timestamptz LANGUAGE sql VOLATILE
+SET search_path=pg_catalog,pg_temp AS $$
+  SELECT (date_trunc('week',date_trunc('month',now() AT TIME ZONE 'UTC')+interval '6 days')
+    +interval '7 hours 5 minutes') AT TIME ZONE 'UTC'
+$$;
+INSERT INTO weekly_private.cycles(period,deployment,plan,model_limit,expires_at)
+VALUES ((weekly_private.instant() AT TIME ZONE 'UTC')::date,'dpl_fixture',
+  '[{"host":"a.example.org"},{"host":"b.example.org"}]',2,weekly_private.instant()+interval '6 hours');
 DO $$
 DECLARE
   founder constant uuid := 'f7200000-0000-4000-8000-000000000001';
-  edition constant uuid := 'f7200000-0000-4000-8000-000000000004';
+  edition uuid;
+  cycle weekly_private.cycles;
+  provider text;
 BEGIN
+  SELECT * INTO STRICT cycle FROM weekly_private.cycles WHERE deployment='dpl_fixture';
+  SET LOCAL ROLE service_role;
+  SELECT id INTO STRICT edition FROM public.weekly_begin(cycle.period,cycle.deployment,cycle.plan,cycle.documents);
   IF NOT public.application_reserve_provider(founder,'scan','valid-scan','openrouter',2)
     OR public.application_reserve_provider(founder,'discovery','over-share','openrouter',1)
     OR NOT public.application_reserve_provider(founder,'discovery','valid-search','serpapi',2)
-    OR NOT public.weekly_editorial_dispatch(edition,1,'openrouter',1)
-    OR NOT public.weekly_editorial_dispatch(edition,1,'openrouter',2)
-  THEN RAISE EXCEPTION 'The founder cap did not protect both Weekly slots'; END IF;
+    OR public.application_reserve_provider(founder,'discovery','over-search','serpapi',1)
+  THEN RAISE EXCEPTION 'The founder cap did not protect Weekly capacity'; END IF;
+  FOREACH provider IN ARRAY ARRAY['serpapi','openrouter'] LOOP
+    FOR slot IN 1..2 LOOP
+      IF NOT public.weekly_editorial_dispatch(edition,1,provider,slot)
+        OR NOT public.weekly_receipt(edition,1,provider,slot,
+          CASE WHEN provider='serpapi' THEN lpad(slot::text,24,'0') ELSE 'gen-fixture-'||slot END)
+        OR NOT public.weekly_editorial_finish(edition,provider,slot)
+        OR NOT public.weekly_record_step(edition,1,provider,slot,
+          CASE WHEN provider='serpapi' THEN ARRAY['context'] ELSE ARRAY[]::text[] END,false)
+      THEN RAISE EXCEPTION 'The founder cap did not protect Weekly % slot %',provider,slot; END IF;
+    END LOOP;
+  END LOOP;
 END;
 $$;
 RESET ROLE;

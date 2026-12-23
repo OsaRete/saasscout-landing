@@ -1,5 +1,7 @@
 # BETA-05 centralized Weekly Intelligence
 
+The [WI-INC-01.3 local checkpoint](./WI_INC_01_3_LOCAL_ACCEPTANCE.md) supersedes the acquisition limits, scheduling authorization, draft classification and release procedure below for the correction branch. This earlier baseline remains historical evidence.
+
 ## Implementation and baseline
 
 The first [active-local migration checkpoint](./BETA05_MIGRATION_CHECKPOINT.md) supersedes this report's historical migration digest and 20-edition reader projection. The revised reader uses metadata-only pages and stable edition links.

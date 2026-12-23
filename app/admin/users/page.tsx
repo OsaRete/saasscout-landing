@@ -50,6 +50,7 @@ export default function UserAdministration() {
   return <main className="mx-auto max-w-5xl space-y-6 px-6 py-12 text-white">
     <Link href="/dashboard" className="text-violet-300">Back to dashboard</Link>
     <h1 className="text-2xl font-semibold">User administration</h1>
+    {users.length > 0 && <Link href="/admin/weekly" className="text-cyan-300 underline">Weekly editorial review</Link>}
     <p className="text-slate-400">Owner access only. Usage months use UTC. Deletion requests suspend access and require a separate privacy review.</p>
     <p role="status">{message}</p>
     {users.map(user => <section key={user.user_id} className="space-y-2 rounded-xl border border-white/10 p-4">

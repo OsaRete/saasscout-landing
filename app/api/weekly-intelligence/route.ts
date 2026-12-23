@@ -1,7 +1,7 @@
 import { AuthError, requireUser } from "../_utils/auth";
 import { isEditionId, isWeeklyPeriod, type WeeklyReaderResponse } from "@/lib/weekly-editorial/contract";
 import { weeklyCalendar } from "@/lib/weekly-editorial/period";
-import { readWeeklyArchive, readWeeklyEditions } from "@/lib/weekly-editorial/read";
+import { readWeeklyArchive, readWeeklyEditions, readWeeklyStatus } from "@/lib/weekly-editorial/read";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,11 +28,11 @@ export async function GET(req: Request) {
       return Response.json({ error: "Weekly edition not found." }, { status: 404, headers });
     }
     const { period, next, publicationDue } = weeklyCalendar(new Date());
-    const editions = await readWeeklyEditions(req, editionId);
-    if (editionId && !editions.length) return Response.json({ error: "Weekly edition not found." }, { status: 404, headers });
-    const status = editions.some((edition) => edition.period === period) ? "published"
+    const [editions, research] = await Promise.all([readWeeklyEditions(req, editionId), readWeeklyStatus(req, editionId)]);
+    if (editionId && !editions.length && !research?.notice) return Response.json({ error: "Weekly edition not found." }, { status: 404, headers });
+    const status = research?.notice?.period === period || editions.some((edition) => edition.period === period) ? "published"
       : !publicationDue ? "upcoming" : editions.length ? "delayed" : "empty";
-    return Response.json({ editions, period, nextPeriod: next, status } satisfies WeeklyReaderResponse, { headers });
+    return Response.json({ editions, research: research ?? undefined, period, nextPeriod: next, status } satisfies WeeklyReaderResponse, { headers });
   } catch (error) {
     if (error instanceof AuthError) return Response.json({ error: error.message }, { status: error.status, headers });
     return Response.json({ error: "Could not load Weekly Intelligence." }, { status: 503, headers });

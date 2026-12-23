@@ -19,7 +19,7 @@ export function isPublicDocumentAddress(address: string) {
 }
 
 export function editorialDocumentUrl(value: string, hosts: readonly string[]) {
-  if (value.length > 2048) return null;
+  if (value.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(value) || !value.startsWith("https://")) return null;
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password && !url.port &&

@@ -4,13 +4,15 @@ import { createHash } from "node:crypto";
 import { normalizePublicExcerpt, publicExcerptsShareCoverage } from "../intelligence/discovery-response-normalization.ts";
 import { publicSourceRole } from "../evidence/sources/public-source-relevance.ts";
 import { createSupabaseAdminClient } from "../supabase/server-admin.ts";
-import { recordOperationalEvent } from "../operational-events.ts";
-import { commercialCompletion, commercialModel } from "../spending/commercial-openrouter.ts";
+import { WeeklyDeadline, WeeklyDeadlineError } from "./deadline.ts";
+import { retrieveEditorialDocument } from "./document-fetch.ts";
+import { isEmptySerpApiSearch } from "../evidence/sources/serpapi-search-response.ts";
+import { commercialCompletion, commercialModel, DEFAULT_COMMERCIAL_MODEL } from "../spending/commercial-openrouter.ts";
 import { weeklyEditorialMessages, WEEKLY_EDITORIAL_PROMPT_VERSION } from "./model-prompt.ts";
 import { countOpenRouterInputTokens } from "../spending/openrouter-input.ts";
 import { fetchClaimedProvider, fetchClaimedSerpApiSearch, ProviderBudgetError, validateProviderEnvelope } from "../spending/provider-budget.ts";
 import { canonicalizeWeeklyExternalUrl, createWeeklySerpApiProvider, type WeeklyExternalProviderResult } from "../weekly-external-evidence.ts";
-import { EDITORIAL_LIMITS, WEEKLY_BEATS, type EditorialSource, type PublishedEdition, type WeeklyBeat } from "./contract.ts";
+import { weeklyPublisher, EDITORIAL_LIMITS, WEEKLY_BEATS, type EditorialSource, type PublishedEdition, type WeeklyBeat } from "./contract.ts";
 import { weeklyCalendar } from "./period.ts";
 import { approvedEditorialDocuments, collectEditorialDocuments } from "./documents.ts";
 import { buildEditorialContent, validateEditorialOutput, WeeklyQualityError } from "./quality.ts";
@@ -42,7 +44,7 @@ export function weeklyResearchPlan(hosts: readonly string[], configured: string 
     if (!Array.isArray(plan) || !plan.length || plan.length > EDITORIAL_LIMITS.searchRequests) return [];
     const entries: ResearchQuery[] = [];
     for (const entry of plan) {
-      if (!entry || typeof entry.beat !== "string" || !Object.hasOwn(WEEKLY_BEATS, entry.beat) ||
+      if (!entry || Object.keys(entry).some((key) => !["beat", "hosts"].includes(key)) || typeof entry.beat !== "string" || !Object.hasOwn(WEEKLY_BEATS, entry.beat) ||
           !Array.isArray(entry.hosts) || !entry.hosts.length || entry.hosts.length > hosts.length ||
           entry.hosts.some((host: unknown) => typeof host !== "string" || !hosts.includes(host))) return [];
       const scopedHosts = [...new Set<string>(entry.hosts)].sort();
@@ -84,8 +86,15 @@ export function isEditorialSourceRelevant({ beat, title, excerpt }: Pick<Editori
     /\breview(?:s|ing)? (?:of )?(?:(?:user|privileged) )?(?:access|entitlements|permissions)\b/i.test(text);
 }
 
+function withinWindow(date: string, claim: Claim, collectedAt: string) {
+  const day = Date.parse(date);
+  const latest = day + 36 * 3_600_000 - 1;
+  return day - 14 * 3_600_000 >= Date.parse(claim.research_start) &&
+    latest < Date.parse(claim.research_end) && latest <= Date.parse(collectedAt);
+}
+
 export function normalizeEditorialSource(result: WeeklyExternalProviderResult, beat: WeeklyBeat, hosts: readonly string[], claim: Claim, collectedAt: string): EditorialSource | null {
-  if (typeof result.url !== "string" || result.url.length > 2048) return null;
+  if (typeof result.url !== "string" || result.url.length > 2048 || /[\s\\\x00-\x1f\x7f]/.test(result.url) || !result.url.startsWith("https://")) return null;
   const canonical = canonicalizeWeeklyExternalUrl(result.url);
   if (!canonical) return null;
   const url = new URL(canonical);
@@ -97,99 +106,159 @@ export function normalizeEditorialSource(result: WeeklyExternalProviderResult, b
   const title = compact(result.title, 140);
   if (excerpt.length < 20 || !title) return null;
   const publishedAt = indexedPublicationDate(result.publishedAt);
-  if (publishedAt && (publishedAt < claim.research_start.slice(0, 10) || publishedAt > claim.research_end.slice(0, 10) ||
-      publishedAt > collectedAt.slice(0, 10))) return null;
+  if (!publishedAt || !withinWindow(publishedAt, claim, collectedAt)) return null;
   return {
     id: `src_${hash(url.href).slice(0, 30)}`, beat, origin: url.hostname, url: url.href, title, excerpt, collectedAt,
     publishedAt, fingerprint: hash(normalizePublicExcerpt(excerpt)), kind: "indexed_excerpt",
   };
 }
 
-class WeeklyStorageError extends Error {
-  constructor() { super("Weekly storage operation failed."); }
-}
+class WeeklyStorageError extends Error {}
 
-async function rpc(db: Db, name: string, args: Record<string, unknown>) {
-  const { data, error } = await db.rpc(name, args);
+async function rpc(db: Db, deadline: WeeklyDeadline, name: string, args: Record<string, unknown>) {
+  const { data, error } = await db.rpc(name, args).abortSignal(deadline.signal());
   if (error) throw new WeeklyStorageError();
   return data;
 }
 
-function claimedDispatch(db: Db, claim: Claim, provider: Provider) {
+function attemptArgs(claim: Claim) {
+  return { p_edition: claim.id, p_attempt: claim.attempt };
+}
+
+type Run = { db: Db; deadline: WeeklyDeadline; claim: Claim };
+async function recordStep(run: Run, provider: Provider | "document", slot: number, reasons: string[], sufficient = false) {
+  if (await rpc(run.db, run.deadline, "weekly_record_step", {
+    ...attemptArgs(run.claim), p_provider: provider, p_slot: slot, p_reasons: reasons, p_sufficient: sufficient,
+  }) !== true) throw new WeeklyStorageError();
+}
+
+function claimedDispatch(run: Run, provider: Provider) {
+  const { db, claim, deadline } = run;
   let slot = 0;
   return async (input: string, init: RequestInit, transport: typeof fetch) => {
     const url = new URL(input);
-    const endpoint = provider === "serpapi" ? "https://serpapi.com/search.json" : "https://openrouter.ai/api/v1/chat/completions";
+    const search = provider === "serpapi";
+    const endpoint = search ? "https://serpapi.com/search.json" : "https://openrouter.ai/api/v1/chat/completions";
     if (url.origin + url.pathname !== endpoint) throw new ProviderBudgetError();
     validateProviderEnvelope(provider, url, init);
+    const until = search ? 50_000 : 150_000;
+    const timeout = search ? 7_000 : 42_000;
+    deadline.require(timeout + 6_000, until);
     const args = { p_edition: claim.id, p_provider: provider, p_slot: ++slot };
-    if (await rpc(db, "weekly_editorial_dispatch", { ...args, p_attempt: claim.attempt }) !== true) throw new ProviderBudgetError();
+    if (await rpc(db, deadline, "weekly_editorial_dispatch", { ...args, p_attempt: claim.attempt }) !== true) throw new ProviderBudgetError();
+    deadline.require(timeout + 3_000, until);
     const finish = async () => {
-      if (await rpc(db, "weekly_editorial_finish", args) !== true) throw new Error("Weekly settlement unavailable.");
+      if (await rpc(db, deadline, "weekly_editorial_finish", args) !== true) throw new WeeklyStorageError();
     };
-    if (provider === "serpapi") {
+    const receipt = async (id: string) => {
+      if (await rpc(db, deadline, "weekly_receipt", { ...args, p_attempt: claim.attempt, p_receipt: id }) !== true) {
+        throw new WeeklyStorageError();
+      }
+    };
+    const options = { ...init, redirect: "error" as const, signal: deadline.signal(until, timeout) };
+    if (search) {
       url.searchParams.set("async", "true");
-      return fetchClaimedSerpApiSearch(url, init, transport, finish, async (searchId) => {
-        await recordOperationalEvent({ workflow: "weekly_intelligence", eventType: "provider_search_received",
-          status: "processing", requestId: claim.id, safeMetadata: { searchId, slot } });
-      });
+      const response = await fetchClaimedSerpApiSearch(url, options, transport, finish, receipt, timeout);
+      const body = await response.clone().json();
+      if (!Array.isArray(body.organic_results) && !isEmptySerpApiSearch(body)) throw new Error("Unconfirmed search");
+      return response;
     }
-    return fetchClaimedProvider(input, init, transport, finish, undefined, { workflow: "weekly_intelligence", requestId: claim.id, slot });
+    // The shared transport buffers the entire response. Settle only after the
+    // provider reference is durable. Unknown upstream work remains charged/open.
+    const response = await fetchClaimedProvider(input, options, transport, async () => {}, timeout);
+    if (!response.ok) throw new Error("Weekly model unavailable");
+    const completion = await response.clone().json();
+    if (typeof completion.id !== "string" || !/^gen-[A-Za-z0-9_-]{1,120}$/.test(completion.id)) throw new Error("Missing model receipt");
+    await receipt(completion.id);
+    await finish();
+    if (completion.error || !Array.isArray(completion.choices)) throw new Error("Weekly model unavailable");
+    await recordStep(run, provider, slot, []);
+    return response;
   };
 }
 
-async function collectSources(db: Db, claim: Claim, plan: ResearchQuery[], now: () => Date, transport: typeof fetch) {
-  const provider = createWeeklySerpApiProvider(transport, claimedDispatch(db, claim, "serpapi"));
-  const sources: EditorialSource[] = [];
-  const seenUrls = new Set<string>();
-  const seenExcerpts: string[] = [];
-  for (const { beat, hosts } of plan) {
-    const { query } = WEEKLY_BEATS[beat];
-    const sites = hosts.map((host) => `site:${host}`).join(" OR ");
-    const results = await provider.search({
-      query: `(${query}) (${sites}) after:${claim.research_start.slice(0, 10)} before:${claim.research_end.slice(0, 10)}`,
-      signal: AbortSignal.timeout(15_000), limit: EDITORIAL_LIMITS.resultsPerQuery,
-    });
-    const collectedAt = now().toISOString();
-    let selected = 0;
-    const candidates = results.slice(0, EDITORIAL_LIMITS.resultsPerQuery).flatMap((result) => {
-      const source = normalizeEditorialSource(result, beat, hosts, claim, collectedAt);
-      if (!source || !isEditorialSourceRelevant(source)) return [];
-      const role = publicSourceRole(source.title, source.excerpt);
-      return role === "noise" ? [] : [{ source, role }];
-    });
-    for (const { source, role } of candidates.sort((a, b) => Number(b.role === "problem") - Number(a.role === "problem"))) {
-      if (selected >= Math.floor(EDITORIAL_LIMITS.sources / plan.length)) break;
-      if (seenUrls.has(source.url)) continue;
-      const excerpt = normalizePublicExcerpt(source.excerpt);
-      if (seenExcerpts.some((previous) => publicExcerptsShareCoverage(previous, excerpt))) continue;
-      sources.push({ ...source, evidenceRole: role });
-      seenUrls.add(source.url);
-      seenExcerpts.push(excerpt);
-      selected += 1;
-    }
-  }
-  return sources;
+export function sufficientEvidence(sources: EditorialSource[]) {
+  if (sources.length > EDITORIAL_LIMITS.sources) return false;
+  return Object.keys(WEEKLY_BEATS).some((beat) => new Set(sources
+    .filter((source) => source.beat === beat && source.evidenceRole === "problem")
+    .map((source) => weeklyPublisher(source.origin))).size >= 2);
 }
 
-async function writeReport(db: Db, claim: Claim, sources: EditorialSource[], transport: typeof fetch) {
-  if (!sources.length) return { brief: [], opportunities: [] };
-  const dispatch = claimedDispatch(db, claim, "openrouter");
-  for (let attempt = 0; attempt < EDITORIAL_LIMITS.modelRequests; attempt += 1) {
-    const messages = weeklyEditorialMessages(sources, attempt > 0);
+function overlaps(a: EditorialSource, b: EditorialSource) {
+  const sameDocument = a.document && b.document && a.document.id === b.document.id;
+  // Preserve a distinct limiting excerpt from the very same original.
+  if (sameDocument && a.url === b.url && a.beat === b.beat && a.id !== b.id) return false;
+  return sameDocument || a.url === b.url || a.document?.url === b.url || b.document?.url === a.url ||
+    normalizePublicExcerpt(a.title) === normalizePublicExcerpt(b.title) ||
+    publicExcerptsShareCoverage(normalizePublicExcerpt(a.excerpt), normalizePublicExcerpt(b.excerpt));
+}
+
+async function collectSources(run: Run, plan: ResearchQuery[], documents: ReturnType<typeof approvedEditorialDocuments>,
+  history: EditorialSource[], now: () => Date, transport: typeof fetch) {
+  const { claim, deadline } = run;
+  const provider = createWeeklySerpApiProvider(transport, claimedDispatch(run, "serpapi"));
+  const sources: EditorialSource[] = [];
+  function select(source: EditorialSource) {
+    if (history.some((old) => (old.document && old.document.id === source.document?.id) || old.url === source.url || old.fingerprint === source.fingerprint || overlaps(old, source))) return "historical";
+    if (sources.some((prior) => overlaps(prior, source))) return "duplicate";
+    sources.push(source);
+    return source.evidenceRole!;
+  }
+  for (const [index, doc] of documents.entries()) {
+    deadline.require(doc.pdfUrl ? 26_000 : 10_000, 50_000);
+    let excluded = "no_finding";
+    const found = await collectEditorialDocuments([doc], claim, isEditorialSourceRelevant, async (url, type) => {
+      if (await rpc(run.db, deadline, "weekly_document_allowed", {
+        ...attemptArgs(claim), p_slot: index + 1, p_url: url.href,
+      }) !== true) throw new WeeklyStorageError();
+      deadline.require(type === "application/pdf" ? 16_000 : 8_000, 50_000);
+      return retrieveEditorialDocument(url, type, deadline.signal(50_000, 8_000));
+    }, (reason) => { excluded = reason; });
+    await recordStep(run, "document", index + 1, found.length ? found.map(select) : [excluded]);
+  }
+  let searches = 0;
+  for (const [index, { beat, hosts }] of plan.entries()) {
+    const results = await provider.search({
+      query: "(" + WEEKLY_BEATS[beat].query + ") (site:" + hosts[0] + ") after:" + claim.research_start.slice(0, 10) +
+        " before:" + claim.research_end.slice(0, 10),
+      signal: deadline.signal(50_000, 7_000), limit: EDITORIAL_LIMITS.resultsPerQuery,
+    });
+    const collectedAt = now().toISOString();
+    const reasons = results.slice(0, EDITORIAL_LIMITS.resultsPerQuery).map((result) => {
+      const date = indexedPublicationDate(result.publishedAt);
+      if (!date) return "unverified_date";
+      if (!withinWindow(date, claim, collectedAt)) return "outside_window";
+      const source = normalizeEditorialSource(result, beat, hosts, claim, collectedAt);
+      if (!source) return "unsafe";
+      if (!isEditorialSourceRelevant(source)) return "irrelevant";
+      const role = publicSourceRole(source.title, source.excerpt);
+      return role === "noise" ? "noise" : select({ ...source, evidenceRole: role });
+    });
+    const sufficient = index >= 1 && sufficientEvidence(sources);
+    await recordStep(run, "serpapi", index + 1, reasons, sufficient);
+    searches++;
+    if (sufficient) break;
+  }
+  return { sources, searches };
+}
+
+async function writeReport(run: Run, sources: EditorialSource[], transport: typeof fetch, capped: boolean) {
+  const dispatch = claimedDispatch(run, "openrouter");
+  for (let attempt = 0; attempt < EDITORIAL_LIMITS.modelRequests; attempt++) {
+    const messages = weeklyEditorialMessages(sources, attempt > 0, capped);
     if (countOpenRouterInputTokens(messages) > EDITORIAL_LIMITS.modelInputTokens) throw new WeeklyQualityError();
     const response = await dispatch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST", cache: "no-store", signal: AbortSignal.timeout(55_000),
-      headers: { "Authorization": `Bearer ${process.env.OPENROUTER_API_KEY}`, "Content-Type": "application/json" },
+      method: "POST", cache: "no-store",
+      headers: { Authorization: "Bearer " + process.env.OPENROUTER_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify(commercialCompletion("weekly", messages)),
     }, transport);
-    if (!response.ok) throw new Error("Weekly model request failed.");
     const completion = await response.json();
-    if (completion.error || !Array.isArray(completion.choices)) throw new Error("Weekly model unavailable.");
     try {
       const choice = completion.choices[0];
       if (choice?.finish_reason !== "stop" || typeof choice.message?.content !== "string") throw new WeeklyQualityError();
-      return validateEditorialOutput(choice.message.content, sources);
+      const report = validateEditorialOutput(choice.message.content, sources);
+      if (capped && report.opportunities.length) throw new WeeklyQualityError();
+      return report;
     } catch (error) {
       if (!(error instanceof WeeklyQualityError) || attempt + 1 === EDITORIAL_LIMITS.modelRequests) throw error;
     }
@@ -197,52 +266,98 @@ async function writeReport(db: Db, claim: Claim, sources: EditorialSource[], tra
   throw new WeeklyQualityError();
 }
 
-export async function prepareWeeklyEdition(db: Db, now: () => Date, transport: typeof fetch = fetch) {
-  const instant = now();
-  const calendar = weeklyCalendar(instant);
-  if (!calendar.canPrepare) return "outside_window";
+export function configuredWeeklyPlan() {
   const hosts = approvedHosts(process.env.WEEKLY_PUBLIC_SOURCE_HOSTS);
-  const configuredDocuments = process.env.WEEKLY_PUBLIC_DOCUMENTS?.trim();
-  const documents = configuredDocuments ? approvedEditorialDocuments(configuredDocuments, hosts) : [];
-  const plan = configuredDocuments ? [] : weeklyResearchPlan(hosts, process.env.WEEKLY_PUBLIC_SOURCE_PLAN);
-  if (!process.env.OPENROUTER_API_KEY || (!documents.length && (!plan.length || !process.env.SERPAPI_API_KEY))) {
-    return "configuration_missing";
-  }
-  const [claim] = await rpc(db, "weekly_editorial_claim", { p_now: instant.toISOString() }) as Claim[];
-  if (!claim) return "claim_unavailable";
+  const configured = process.env.WEEKLY_PUBLIC_DOCUMENTS?.trim();
+  const documents = configured ? approvedEditorialDocuments(configured, hosts) : [];
+  const plan = weeklyResearchPlan(hosts, process.env.WEEKLY_PUBLIC_SOURCE_PLAN);
+  const acquisitionMs = plan.length * 7_000 + documents.reduce((sum, doc) => sum + (doc.pdfUrl ? 23_000 : 8_000), 0);
+  if (acquisitionMs > 44_000 || !process.env.WEEKLY_PUBLIC_SOURCE_PLAN?.trim() || plan.length < 2 || plan.some((entry) => entry.hosts.length !== 1) ||
+      (configured && !documents.length)) return null;
+  return { plan, documents, authorization: {
+    p_plan: plan.map(({ beat, hosts }) => ({ beat, host: hosts[0], query: WEEKLY_BEATS[beat].query })),
+    p_documents: documents.map(({ beat, pageUrl, pdfUrl }) => ({
+      beat, host: pageUrl.hostname, url: pageUrl.href, ...(pdfUrl ? { pdfUrl: pdfUrl.href } : {}),
+    })),
+  } };
+}
 
+export async function prepareWeeklyEdition(db: Db, now: () => Date, transport: typeof fetch = fetch, deadline = new WeeklyDeadline()) {
+  const calendar = weeklyCalendar(now());
+  if (!calendar.canPrepare) return "outside_window";
+  const config = configuredWeeklyPlan();
+  const deployment = process.env.VERCEL_DEPLOYMENT_ID;
+  if (!deployment || !config || !process.env.OPENROUTER_API_KEY || !process.env.SERPAPI_API_KEY ||
+      commercialModel() !== DEFAULT_COMMERCIAL_MODEL) return "configuration_missing";
+  const [claim] = await rpc(db, deadline, "weekly_begin", {
+    p_period: calendar.period, p_deployment: deployment, ...config.authorization,
+  }) as Claim[];
+  if (!claim) return "claim_unavailable";
+  const run = { db, deadline, claim };
   let failure: Failure = "storage";
   try {
-    const { data, error } = await db.from("weekly_editorial_editions")
-      .select("id,period,research_start,research_end,created_at,published_at,content")
-      .eq("period", calendar.previous).eq("state", "published").maybeSingle();
-    if (error) throw error;
+    // Page through system editions only, including earlier unpublished assessments.
+    const history: EditorialSource[] = [];
+    let previous: PublishedEdition | null = null;
+    let cursor = calendar.period;
+    for (;;) {
+      const { data, error } = await db.from("weekly_editorial_editions")
+        .select("id,period,research_start,research_end,created_at,published_at,content")
+        .lt("period", cursor).not("content", "is", null).order("period", { ascending: false }).limit(52)
+        .abortSignal(deadline.signal(50_000));
+      if (error || !data) throw new WeeklyStorageError();
+      for (const row of data as PublishedEdition[]) {
+        if (row.content.synthetic) continue;
+        if (row.period === calendar.previous && row.published_at) previous = row;
+        history.push(...(row.content.sources ?? []));
+      }
+      if (data.length < 52) break;
+      cursor = data.at(-1)!.period;
+    }
     failure = "research";
-    const sources = documents.length
-      ? await collectEditorialDocuments(documents, claim, isEditorialSourceRelevant)
-      : await collectSources(db, claim, plan, now, transport);
+    const { sources: all, searches } = await collectSources(run, config.plan, config.documents, history, now, transport);
+    // When capped, retain a mixture of origins and qualifying context.
+    // No commercial opportunity is allowed from a truncated cohort.
+    const distinct = new Set<string>();
+    const preferred = all.filter((source) => {
+      const key = [source.beat, weeklyPublisher(source.origin), source.evidenceRole].join("/");
+      if (distinct.has(key)) return false;
+      distinct.add(key);
+      return true;
+    });
+    const sources = all.length <= EDITORIAL_LIMITS.sources ? all :
+      [...preferred, ...all.filter((source) => !preferred.includes(source))].slice(0, EDITORIAL_LIMITS.sources);
     failure = "model";
-    const report = await writeReport(db, claim, sources, transport);
-    const editorial = buildEditorialContent({ sources, report, previous: data as PublishedEdition | null,
-      researchKey: documents.length ? `official-documents@1:${hash(JSON.stringify(documents))}`
-        : `indexed-excerpts@5:${hash(JSON.stringify(plan))}` });
-    const content = sources.length
-      ? { ...editorial, generation: { requestedModel: commercialModel(), promptVersion: WEEKLY_EDITORIAL_PROMPT_VERSION } }
-      : editorial;
+    const content = sources.length ? {
+      ...buildEditorialContent({ sources, previous,
+        report: await writeReport(run, sources, transport, sources.length < all.length),
+        researchKey: "adaptive@1:" + hash(JSON.stringify({ ...config.authorization, p_plan: config.authorization.p_plan.slice(0, searches) })),
+      }),
+      generation: { requestedModel: commercialModel(), promptVersion: WEEKLY_EDITORIAL_PROMPT_VERSION },
+    } : null;
     failure = "storage";
-    const saved = await rpc(db, "weekly_editorial_complete", { p_edition: claim.id, p_attempt: claim.attempt, p_content: content, p_failure: null });
-    return saved === true ? "ready" : "claim_expired";
+    return await rpc(db, deadline, "weekly_finalize", { ...attemptArgs(claim), p_content: content, p_failure: null, p_code: null });
   } catch (error) {
     if (error instanceof ProviderBudgetError) failure = "budget";
     if (error instanceof WeeklyQualityError) failure = "quality";
     if (error instanceof WeeklyStorageError) failure = "storage";
-    await rpc(db, "weekly_editorial_complete", { p_edition: claim.id, p_attempt: claim.attempt, p_content: null, p_failure: failure });
-    return failure;
+    const timeout = error instanceof WeeklyDeadlineError || (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name));
+    return await rpc(db, deadline, "weekly_finalize", {
+      ...attemptArgs(claim), p_content: null, p_failure: failure, p_code: timeout ? "deadline" : failure,
+    });
   }
 }
 
-export async function publishWeeklyEdition(db: Db, now: Date) {
-  return await rpc(db, "weekly_editorial_publish", { p_now: now.toISOString() }) ? "published" : "no_ready_edition";
+export async function publishWeeklyEdition(db: Db, reconcile: boolean, deadline: WeeklyDeadline) {
+  if (!process.env.VERCEL_DEPLOYMENT_ID) return "configuration_missing";
+  return await rpc(db, deadline, "weekly_release", { p_deployment: process.env.VERCEL_DEPLOYMENT_ID, p_reconcile: reconcile });
+}
+
+export async function weeklyPhase(db: Db, deadline: WeeklyDeadline, invocation: string, phase: string,
+  started: boolean, preparation = "pending", publication = "pending") {
+  if (await rpc(db, deadline, "weekly_phase_event", {
+    p_invocation: invocation, p_phase: phase, p_started: started, p_preparation: preparation, p_publication: publication,
+  }) !== true) throw new WeeklyStorageError();
 }
 
 export async function weeklyOperationalStatus(db: Db, now: Date) {

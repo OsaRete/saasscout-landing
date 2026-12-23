@@ -237,7 +237,9 @@ test("every production SDK constructor has explicit no-retry guarded transport",
     assert.match(source,/new OpenAI\(\{\s*maxRetries: 0,\s*fetch: budgetedProviderFetch,/);
   }
   const editorial = readFileSync("lib/weekly-editorial/generation.ts", "utf8");
-  assert.match(editorial, /weekly_editorial_dispatch[\s\S]*fetchClaimedProvider\(input, init, transport/);
+  assert.match(editorial, /weekly_editorial_dispatch[\s\S]*const options = \{ \.\.\.init, redirect: "error" as const, signal: deadline\.signal\(until, timeout\)/);
+  assert.match(editorial, /fetchClaimedSerpApiSearch\(url, options, transport, finish, receipt, timeout\)/);
+  assert.match(editorial, /fetchClaimedProvider\(input, options, transport[\s\S]*await receipt\(completion\.id\);\s*await finish\(\)/);
   assert.match(editorial, /weekly_editorial_finish/);
   assert.doesNotMatch(editorial, /new OpenAI|\.retry\(/);
 });

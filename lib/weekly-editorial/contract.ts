@@ -1,5 +1,5 @@
 export const EDITORIAL_LIMITS = {
-  searchRequests: 2,
+  searchRequests: 6,
   resultsPerQuery: 8,
   sources: 8,
   excerptCharacters: 420,
@@ -14,6 +14,12 @@ export const WEEKLY_BEATS = {
 } as const;
 
 export type WeeklyBeat = keyof typeof WEEKLY_BEATS;
+// Conservative grouping for the approved government hosts. The plan owner
+// must also exclude cross-domain mirrors and common upstream publishers.
+export function weeklyPublisher(host: string) {
+  const parts = host.toLowerCase().replace(/^www\./, "").split(".");
+  return parts.slice(parts.at(-1)?.length === 2 ? -3 : -2).join(".");
+}
 export type EditorialSource = {
   id: string;
   beat: WeeklyBeat;
@@ -42,6 +48,8 @@ export type EditorialOpportunity = {
 };
 export type EditorialContent = {
   version: 1;
+  kind?: "opportunity" | "monitoring";
+  factsDigest?: string;
   researchKey: string;
   generation?: { requestedModel: string; promptVersion: string };
   synthetic?: true;
@@ -60,14 +68,23 @@ export type PublishedEdition = {
   published_at: string;
   content: EditorialContent;
 };
+export type WeeklyStatus = {
+  outcome: "published" | "coverage" | "coverage_held" | "review" | "approved" | "insufficient" | "incomplete" | "processing" | "unknown";
+  notice: null | {
+    id: string; period: string; start: string; end: string; publishedAt: string;
+    scope: { beat: WeeklyBeat; host: string }[]; originals: { beat: WeeklyBeat; host: string }[];
+    searches: number; eligible: number; excluded: Record<string, number>; pending: boolean; previous: string | null;
+  };
+};
 export type WeeklyReaderResponse = {
+  research?: WeeklyStatus;
   editions: PublishedEdition[];
   period: string;
   nextPeriod: string;
   status: "published" | "upcoming" | "delayed" | "empty";
 };
 
-export type WeeklyArchiveEntry = Pick<PublishedEdition, "id" | "period" | "research_start" | "research_end" | "published_at">;
+export type WeeklyArchiveEntry = Pick<PublishedEdition, "id" | "period" | "research_start" | "research_end" | "published_at"> & { supplement_at?: string | null };
 export type WeeklyArchivePage = { entries: WeeklyArchiveEntry[]; nextBefore: string | null };
 export const WEEKLY_ARCHIVE_PAGE_SIZE = 12;
 
