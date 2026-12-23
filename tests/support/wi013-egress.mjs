@@ -1,6 +1,7 @@
 // Preload only in the isolated Next process. Never forward a provider URL.
 import assert from "node:assert/strict";
-import { readFileSync, appendFileSync } from "node:fs";
+import { readFileSync, appendFileSync, existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { reportFor } from "./beta05-weekly-fixture.mjs";
 const directory = process.env.WI013_TMP;
@@ -14,8 +15,16 @@ globalThis.Date = class extends Date {
 const local = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
-  if (["http://127.0.0.1:58121", "http://127.0.0.1:3189"].includes(url.origin))
-    return local(input, { ...init, redirect: "error" });
+  if (["http://127.0.0.1:58121", "http://127.0.0.1:3189"].includes(url.origin)) {
+    const response = await local(input, { ...init, redirect: "error" });
+    // Let a second local session act after commit, before the handler sees the finalize acknowledgement.
+    if (url.pathname.endsWith("/rpc/weekly_finalize") && response.ok && existsSync(directory + "/pause")) {
+      appendFileSync(directory + "/committed", "ready");
+      for (let i = 0; i < 200 && existsSync(directory + "/pause"); i++) await delay(10);
+      assert.ok(!existsSync(directory + "/pause"), "Local post-commit gate timed out");
+    }
+    return response;
+  }
   const { mode, date, period } = fixture();
   const log = (step) => appendFileSync(directory + "/dispatch.log", period + " " + step + "\n");
   const id = randomBytes(12).toString("hex");
@@ -26,6 +35,8 @@ globalThis.fetch = async (input, init) => {
     log(host);
     if (mode === "partial" && i === 1) throw new DOMException("Synthetic", "TimeoutError");
     const data = {
+      recovered: ["Our finance staff reported mismatched invoice credits during quarterly reconciliation.", "We found manual review delays in matching invoice exceptions for local vendors."],
+      approved: ["The handbook documents invoice matching for authorized credit adjustments."],
       primary: ["Our staff manually review invoice matching errors in the regional ledger.", "We found mismatched credits during reconciliation of overseas vendor refunds."],
       fallback: [null, null, "Teams reported invoice exceptions after reconciliation of batch uploads.", "The audit found manual review delays in matching invoices with shipment identifiers."],
       monitoring: ["The guide documents how the invoice matching workflow handles approvals."],

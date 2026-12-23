@@ -1,7 +1,8 @@
 // Run only with the disposable wi013fresh stack, the closed-egress preload and local keys.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { writeFileSync, readFileSync, existsSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chromium } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
@@ -229,5 +230,117 @@ sql("update application_spending_policy set weekly_serpapi_requests=1");
 assert.equal((await phase("prepare",503)).preparation,"budget");
 assert.equal((await review()).providers.length,1);
 assert.equal((await review()).edition.state,"withheld");
+assert.equal((await read("?editionId="+expected.edition)).editions[0].id,expected.edition);
+// Reconcile is the last scheduled delivery. Assert durable results, not just HTTP acknowledgement.
+const terminal = async (preparation, publication) => {
+  const r = await review();
+  assert.ok(r.phases.some(p => !p.started && p.phase === "reconcile" &&
+    p.preparation === preparation && p.publication === publication), JSON.stringify(r.phases));
+  return r;
+};
+async function afterCommit(action) {
+  const pause = dir + "/pause", committed = dir + "/committed";
+  writeFileSync(pause, "");
+  const pending = phase("reconcile");
+  try {
+    for (let i = 0; i < 500 && !existsSync(committed); i++) await delay(10);
+    assert.ok(existsSync(committed));
+    await action();
+  } finally {
+    unlinkSync(pause);
+    if (existsSync(committed)) unlinkSync(committed);
+    await pending;
+  }
+  return pending;
+}
+start(8,"empty");
+sql("update application_spending_policy set weekly_serpapi_requests=0");
+assert.equal((await phase("prepare",503)).preparation,"budget");
+const retryable = await review();
+assert.equal(retryable.edition.state,"retryable");
+assert.equal(retryable.providers.length,0);
+sql("update application_spending_policy set weekly_serpapi_requests=10");
+policy("empty-v1");
+time(10);
+assert.equal((await phase("reconcile")).publication,"coverage_published");
+const retry = await terminal("coverage","coverage_published");
+assert.equal(retry.edition.attempt,2);
+assert.equal(retry.edition.id,retryable.edition.id);
+assert.equal(retry.providers.length,6);
+assert.equal((await read()).research.notice.previous,monitoring.edition.id);
+
+start(9,"recovered");
+time(10);
+policy("empty-and-pending-v1");
+const deliveries = await Promise.all([phase("reconcile"),phase("reconcile")]);
+assert.equal(deliveries.filter(r => r.preparation === "opportunity").length,1);
+assert.equal(deliveries.filter(r => r.publication === "coverage_published").length,1);
+const winningClaim = deliveries.find(r => r.preparation === "opportunity");
+assert.ok(["coverage_published","coverage_exists"].includes(winningClaim.publication));
+const pending = await terminal("opportunity",winningClaim.publication);
+assert.equal(pending.approvals.length,0);
+assert.equal(pending.edition.state,"ready");
+assert.ok(pending.edition.content.opportunities.length);
+assert.equal(pending.providers.length,3);
+const original = (await read()).research.notice;
+assert.equal(original.pending,true);
+assert.equal((await approve(owner,{...tuple(pending),digest:"0".repeat(64)})).status,409);
+await publish("coverage_exists",true);
+assert.equal((await approve(owner,tuple(pending))).status,200);
+await publish("published",true);
+await publish("already_published",true);
+assert.deepEqual((await read()).research.notice,original);
+assert.equal((await review()).digest,pending.digest);
+assert.equal((await review()).providers.length,3);
+
+start(10,"approved");
+time(10);
+const approved = await afterCommit(async () => {
+  const draft = await review();
+  assert.equal(draft.kind,"monitoring");
+  assert.equal((await approve(owner,tuple(draft))).status,200);
+});
+assert.equal(approved.publication,"published");
+assert.equal((await terminal("monitoring","published")).approvals.length,1);
+
+start(11,"empty");
+time(10);
+await phase("reconcile");
+assert.equal((await terminal("coverage","policy_disabled")).coverageAt,null);
+
+start(12,"empty");
+policy("empty-v1");
+time(10);
+await afterCommit(() => time(20));
+assert.equal((await terminal("coverage","publication_unauthorized")).coverageAt,null);
+
+start(13,"partial");
+policy("empty-and-pending-v1");
+time(10);
+await phase("reconcile",503);
+await publish("incomplete",true);
+const failed = await terminal("claim_unavailable","incomplete");
+assert.equal(failed.providers.length,2);
+assert.equal(failed.providers[1].finished,null);
+assert.equal(failed.coverageAt,null);
+
+start(14,"empty");
+time(10);
+policy("empty-v1");
+// Fail only the synthetic notice transaction. Finalize and its receipts must survive.
+sql("create function weekly_private.reject_fixture() returns trigger language plpgsql as $$ begin raise exception 'fixture'; end $$;" +
+  "create trigger reject_fixture before insert on weekly_private.notices for each row execute function weekly_private.reject_fixture()");
+try {
+  await phase("reconcile",503);
+  const held = await terminal("coverage","unconfirmed");
+  assert.equal(held.edition.state,"coverage_complete");
+  assert.equal(held.coverageAt,null);
+  assert.ok(held.providers.every(p => p.receipt && p.finished));
+} finally {
+  sql("drop trigger reject_fixture on weekly_private.notices; drop function weekly_private.reject_fixture()");
+}
+await publish("coverage_published",true);
+assert.equal((await review()).providers.length,6);
+assert.equal(readFileSync(dir + "/dispatch.log","utf8").split("\n").filter(line => line.startsWith(period + " ")).length,6);
 assert.equal((await read("?editionId="+expected.edition)).editions[0].id,expected.edition);
 console.log("All local phase, reservation, policy, owner and reader assertions passed.");
