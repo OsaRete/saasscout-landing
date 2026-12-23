@@ -23,11 +23,13 @@ test("dashboard uses the canonical reader rather than private history", () => {
   assert.doesNotMatch(dashboard, /weekly_intelligence_runs|weekly_detected_problems|weekly_reports|weekly_niches/);
 });
 
-test("central editorial generation reads only its published history and approved public sources", () => {
+test("central editorial generation uses system history for deduplication and only published prior editions for comparison", () => {
   const generation = read("lib/weekly-editorial/generation.ts");
   assert.deepEqual([...generation.matchAll(/\.from\("([^"]+)"\)/g)].map((match) => match[1]),
     ["weekly_editorial_editions", "weekly_editorial_editions", "weekly_editorial_editions", "application_provider_reservations", "application_spending_policy"]);
-  assert.match(generation, /eq\("period", calendar.previous\)\.eq\("state", "published"\)/);
+  assert.match(generation, /let cursor = calendar\.period;[\s\S]*\.lt\("period", cursor\)[\s\S]*cursor = data\.at\(-1\)!\.period/);
+  assert.match(generation, /if \(row\.content\.synthetic\) continue;\s*if \(row\.period === calendar\.previous && row\.published_at\) previous = row;/);
+  assert.match(generation, /history\.push\(\.\.\.\(row\.content\.sources[\s\S]*collectSources\(run, config\.plan, config\.documents, history,/);
   assert.match(generation, /createWeeklySerpApiProvider/);
   assert.match(generation, /validateEditorialOutput/);
 });
@@ -71,8 +73,11 @@ test("scheduler calls the system service and report HTTP stays read-only", () =>
   assert.doesNotMatch(reader, /export async function POST|prepareWeeklyEdition|publishWeeklyEdition/);
   assert.match(scheduler, /await prepareWeeklyEdition\(db,/);
   assert.match(scheduler, /const mayPublish = phase !== "prepare" && publicationEnabled/);
-  assert.equal([...scheduler.matchAll(/await publishWeeklyEdition\(db,/g)].length, 1);
-  assert.match(read("lib/weekly-editorial/generation.ts"), /rpc\(db, "weekly_editorial_publish"/);
+  assert.equal([...scheduler.matchAll(/await publishWeeklyEdition\(db,/g)].length, 2);
+  assert.match(scheduler, /const recovered = phase === "reconcile" && mayPublish && \["coverage", "monitoring", "opportunity"\]\.includes\(preparation\);[\s\S]*if \(recovered\)[\s\S]*await publishWeeklyEdition\(db, true, deadline\)/);
+  const generation = read("lib/weekly-editorial/generation.ts");
+  assert.match(generation, /rpc\(db, deadline, "weekly_release", \{ p_deployment: process\.env\.VERCEL_DEPLOYMENT_ID, p_reconcile: reconcile \}/);
+  assert.doesNotMatch(generation, /"weekly_editorial_publish"/);
   assert.doesNotMatch(scheduler, /runWeeklyGenerationForUser|weekly_reports|weekly_niches/);
 });
 

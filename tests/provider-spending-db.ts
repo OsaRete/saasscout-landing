@@ -100,10 +100,13 @@ if (phase === 'upgrade') {
   checks.push('public Weekly sublimits serialize across owners and preserve founder and interactive capacity');
 } else {
   const providers = [
-    ['openrouter', 'weekly_openrouter_requests'],
     ['serpapi', 'weekly_serpapi_requests'],
+    ['openrouter', 'weekly_openrouter_requests'],
   ] as const;
-  const start = { p_now: '2031-01-06T07:05:00Z' };
+  // Pin the claim window to the first Monday of the same UTC accounting month.
+  const monday = sql("select date_trunc('week',date_trunc('month',now() at time zone 'UTC')+interval '6 days')::date;");
+  const start = { p_period: monday, p_deployment: 'dpl_fixture', p_documents: [],
+    p_plan: ['a.example.org','b.example.org'].map(host=>({ beat: 'invoice-reconciliation', host })) };
   const initialCount = count();
   sql('UPDATE public.application_spending_policy SET weekly_openrouter_requests=2,weekly_serpapi_requests=2;');
   for (const open of [true, false]) {
@@ -117,14 +120,17 @@ if (phase === 'upgrade') {
   }
   sql('UPDATE public.application_beta_release SET open_free_beta=true;');
 
-  for (const signature of ['weekly_editorial_claim(timestamptz)', 'weekly_editorial_dispatch(uuid,integer,text,integer)',
+  for (const signature of ['weekly_begin(date,text,jsonb,jsonb)', 'weekly_finalize(uuid,integer,jsonb,text,text)',
+    'weekly_receipt(uuid,integer,text,integer,text)', 'weekly_record_step(uuid,integer,text,integer,text[],boolean)',
+    'weekly_editorial_dispatch(uuid,integer,text,integer)',
     'weekly_editorial_finish(uuid,text,integer)']) {
     for (const role of ['anon', 'authenticated', 'service_role']) {
       assert.equal(sql(`select has_function_privilege('${role}','public.${signature}','execute');`),
         role === 'service_role' ? 't' : 'f', `${role} execution of ${signature}`);
     }
   }
-  for (const signature of ['claim_weekly_intelligence_run(uuid,timestamptz,timestamptz,text,timestamptz)',
+  for (const signature of ['weekly_editorial_claim(timestamptz)', 'weekly_editorial_complete(uuid,integer,jsonb,text)',
+    'claim_weekly_intelligence_run(uuid,timestamptz,timestamptz,text,timestamptz)',
     'application_reserve_founder_provider(uuid,text,text,text,integer)',
     'application_dispatch_founder_provider(uuid,text,text,text,integer)']) {
     assert.equal(sql(`select has_function_privilege('service_role','public.${signature}','execute');`),'f');
@@ -133,13 +139,18 @@ if (phase === 'upgrade') {
     assert.equal(sql(`select has_table_privilege('service_role','public.weekly_editorial_editions','${privilege}');`),'f');
   }
 
-  sql('UPDATE public.application_spending_policy SET enabled=false;');
-  assert.deepEqual(await rpc('weekly_editorial_claim',start),[]);
+  sql(`CREATE OR REPLACE FUNCTION weekly_private.instant() RETURNS timestamptz LANGUAGE sql VOLATILE
+    SET search_path=pg_catalog,pg_temp AS $$ SELECT '${monday} 07:05Z'::timestamptz $$;`);
+  assert.deepEqual(await rpc('weekly_begin',start),[],'No cycle grant');
+  sql(`INSERT INTO weekly_private.cycles(period,deployment,plan,model_limit,expires_at)
+    VALUES ('${monday}','${start.p_deployment}','${JSON.stringify(start.p_plan)}',2,'${monday} 19:00Z');
+    UPDATE public.application_spending_policy SET enabled=false;`);
+  assert.deepEqual(await rpc('weekly_begin',start),[]);
   sql('UPDATE public.application_spending_policy SET enabled=true,weekly_openrouter_requests=0,weekly_serpapi_requests=0;');
-  const editions = await rpc('weekly_editorial_claim',start);
+  const editions = await rpc('weekly_begin',start);
   assert.equal(editions.length,1);
   const edition = editions[0];
-  assert.equal(edition.period,'2031-01-06');
+  assert.equal(edition.period,monday);
   assert.equal(edition.attempt,1);
   assert.match(edition.id,/^[0-9a-f-]{36}$/);
   assert.notEqual(edition.id,owner);
@@ -148,20 +159,29 @@ if (phase === 'upgrade') {
   const editorialDispatch = (provider: 'openrouter' | 'serpapi', slot: number) =>
     rpc('weekly_editorial_dispatch',{ ...editorialArgs(provider,slot), p_attempt: edition.attempt });
 
-  assert.equal(await editorialDispatch('openrouter',1),false,'Zero Weekly share denies an otherwise valid claim');
+  const settle = async (provider: 'openrouter' | 'serpapi', slot: number) => {
+    const step = { ...editorialArgs(provider,slot), p_attempt: edition.attempt };
+    assert.equal(await rpc('weekly_receipt',{ ...step, p_receipt: provider === 'serpapi'
+      ? String(slot).padStart(24,'0') : 'gen-fixture-' + slot }),true);
+    assert.equal(await rpc('weekly_editorial_finish',editorialArgs(provider,slot)),true);
+    assert.equal(await rpc('weekly_record_step',{ ...step,
+      p_reasons: provider === 'serpapi' ? ['context'] : [], p_sufficient: false }),true);
+  };
   assert.equal(await editorialDispatch('serpapi',1),false,'Zero Weekly share denies search too');
   assert.equal(count(),initialCount);
   sql('UPDATE public.application_spending_policy SET max_concurrent=1;');
   for (const [provider,column] of providers) {
     const beforeWeekly = weeklyReservations(provider);
+    assert.equal(await editorialDispatch(provider,1),false,'Zero Weekly share denies an otherwise valid claim');
     sql(`UPDATE public.application_spending_policy SET ${column}=${beforeWeekly + 1};`);
     assert.equal(await rpc('weekly_editorial_dispatch',{ ...editorialArgs(provider,1),
       p_edition: owner, p_attempt: edition.attempt }),false,'A founder ID is not an editorial claim');
-    const slots = [1,2];
+    const slots = [1,2,1];
     const results = await Promise.all(slots.map(slot=>editorialDispatch(provider,slot)));
     assert.equal(results.filter(Boolean).length,1,'Concurrent slots cannot both take the last Weekly unit');
     const winningSlot = slots[results.indexOf(true)];
-    const unusedSlot = slots[results.indexOf(false)];
+    assert.equal(winningSlot,1,'The first search or model must settle before the second');
+    const unusedSlot = 2;
     assert.equal(weeklyReservations(provider),beforeWeekly + 1);
     assert.equal(sql(`select count(*) from public.application_provider_reservations
       where weekly_edition_id='${edition.id}' and user_id is null and workflow='weekly'
@@ -169,7 +189,7 @@ if (phase === 'upgrade') {
     const interactive = provider === 'serpapi' ? args(ordinary,provider,'discovery') : args(owner,provider,'scan');
     assert.equal(await reserve(interactive),true,'Weekly exhaustion leaves interactive budget available');
     assert.equal(await dispatch(interactive),false,'The edition occupies the shared live slot');
-    assert.equal(await rpc('weekly_editorial_finish',editorialArgs(provider,winningSlot)),true);
+    await settle(provider,winningSlot);
     assert.equal(await dispatch(interactive),true,'Editorial settlement releases shared live capacity');
     assert.equal(await finish(interactive),true);
     assert.equal(await editorialDispatch(provider,unusedSlot),false,'Settlement does not refund the monthly Weekly unit');
@@ -182,14 +202,15 @@ if (phase === 'upgrade') {
     sql('UPDATE public.application_spending_policy SET total_requests=10000;');
     assert.equal(await editorialDispatch(provider,winningSlot),false,'An already charged slot cannot dispatch twice');
     assert.equal(await editorialDispatch(provider,unusedSlot),true);
-    assert.equal(await rpc('weekly_editorial_finish',editorialArgs(provider,unusedSlot)),true);
+    await settle(provider,unusedSlot);
   }
   assert.equal(live(),0);
-  assert.deepEqual(await rpc('weekly_editorial_claim',{ p_now: '2031-01-13T07:05:00Z' }),[],
-    'A live edition prevents a second system claim');
-  assert.equal(await rpc('weekly_editorial_complete',{
-    p_edition: edition.id, p_attempt: edition.attempt, p_content: null, p_failure: 'budget',
-  }),true);
+  assert.deepEqual(await rpc('weekly_begin',start),[],'A live edition prevents a second system claim');
+  assert.equal(await rpc('weekly_finalize',{
+    p_edition: edition.id, p_attempt: edition.attempt, p_content: null, p_failure: 'budget', p_code: 'budget',
+  }),'budget');
+  sql(`CREATE OR REPLACE FUNCTION weekly_private.instant() RETURNS timestamptz LANGUAGE sql VOLATILE
+    SET search_path=pg_catalog,pg_temp AS $$ SELECT clock_timestamp() $$;`);
   sql('UPDATE public.application_spending_policy SET max_concurrent=10000;');
   checks.push('edition-owned Weekly budgets and settlement share capacity with Scan and Discovery, while legacy founder access stays denied');
 }
